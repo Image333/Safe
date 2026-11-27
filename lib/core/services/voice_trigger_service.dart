@@ -185,7 +185,9 @@ class VoiceTriggerService {
   /// Notifie les contacts via POST /alerts ; retourne l'alert_id ou null hors-ligne.
   Future<int?> _createAlertForVoiceTrigger() async {
     try {
-      final token = await _authStorage.getToken();
+      final token = await _authStorage.hasToken()
+          ? await _authStorage.getToken()
+          : null;
       if (token == null || token.isEmpty) {
         debugPrint('VoiceTrigger: pas de session — alerte Telegram ignorée');
         return null;
@@ -202,6 +204,11 @@ class VoiceTriggerService {
         ' (${alert.sentCount} Telegram envoyé(s))',
       );
       return alert.alertId > 0 ? alert.alertId : null;
+    } on ApiException catch (e) {
+      debugPrint('⚠️ VoiceTrigger: createAlert échoué: $e');
+      // Token expiré : on oublie la session pour que le clip reste en local
+      if (e.statusCode == 401) await _authStorage.clear();
+      return null;
     } catch (e) {
       debugPrint('⚠️ VoiceTrigger: createAlert échoué: $e');
       return null;

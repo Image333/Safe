@@ -201,11 +201,13 @@ class SpeechRecognitionService {
       
       await _speech.listen(
         onResult: _onResult,
-        listenFor: const Duration(seconds: 60), // Écoute plus longue
-        pauseFor: const Duration(seconds: 10), // Plus de tolérance au silence
-        partialResults: true,
-        localeId: localeToUse,
-        listenMode: ListenMode.dictation,
+        listenOptions: SpeechListenOptions(
+          listenFor: const Duration(seconds: 60), // Écoute plus longue
+          pauseFor: const Duration(seconds: 10), // Plus de tolérance au silence
+          partialResults: true,
+          localeId: localeToUse,
+          listenMode: ListenMode.dictation,
+        ),
         onSoundLevelChange: (level) {
           // Optionnel: afficher le niveau sonore pour debug
           if (level > 0) {

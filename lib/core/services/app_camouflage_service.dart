@@ -1,11 +1,12 @@
 import 'dart:io';
 
-import 'package:flutter_dynamic_icon/flutter_dynamic_icon.dart';
+import 'package:flutter/services.dart';
 
 import '../storage/camouflage_storage.dart';
 
 class AppCamouflageService {
   static const _iosAlternateIconName = 'calculator';
+  static const _channel = MethodChannel('safe/app_icon');
 
   final CamouflageStorage _storage;
 
@@ -27,24 +28,29 @@ class AppCamouflageService {
     if (!Platform.isIOS) return;
 
     try {
-      final supports = await FlutterDynamicIcon.supportsAlternateIcons;
-      if (supports) {
-        await FlutterDynamicIcon.setAlternateIconName(null);
+      if (await _supportsAlternateIcons()) {
+        await _channel.invokeMethod<void>('setAlternateIconName', null);
       }
     } catch (_) {}
   }
+
+  Future<bool> _supportsAlternateIcons() async =>
+      await _channel.invokeMethod<bool>('supportsAlternateIcons') ?? false;
 
   Future<void> _applyIosCalculatorIcon() async {
     if (!Platform.isIOS) return;
 
     try {
-      final supports = await FlutterDynamicIcon.supportsAlternateIcons;
-      if (!supports) return;
+      if (!await _supportsAlternateIcons()) return;
 
-      final current = await FlutterDynamicIcon.getAlternateIconName();
+      final current =
+          await _channel.invokeMethod<String>('getAlternateIconName');
       if (current == _iosAlternateIconName) return;
 
-      await FlutterDynamicIcon.setAlternateIconName(_iosAlternateIconName);
+      await _channel.invokeMethod<void>(
+        'setAlternateIconName',
+        _iosAlternateIconName,
+      );
     } catch (_) {}
   }
 }

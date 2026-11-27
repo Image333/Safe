@@ -31,6 +31,16 @@ class EmergencyAudioService {
         encoder: AudioEncoder.aacLc,
         bitRate: 128000,
         sampleRate: 44100,
+        // Mêmes options que le détecteur volume natif : la session n'est pas
+        // reconfigurée et l'app reste active en arrière-plan.
+        iosConfig: IosRecordConfig(
+          categoryOptions: [
+            IosAudioCategoryOption.mixWithOthers,
+            IosAudioCategoryOption.defaultToSpeaker,
+            IosAudioCategoryOption.allowBluetooth,
+            IosAudioCategoryOption.allowBluetoothA2DP,
+          ],
+        ),
       ),
       path: path,
     );
