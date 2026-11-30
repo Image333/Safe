@@ -3,6 +3,7 @@ package routes
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -36,6 +37,39 @@ func setupContactTestEnv(t *testing.T) (*fiber.App, sqlmock.Sqlmock) {
 // ============================================================================
 // POST /contacts
 // ============================================================================
+
+// TestCreateContact_RollbackOnAssociationFailure: when the association insert fails,
+// the contact insert must be rolled back so no contact is left without an owner.
+func TestCreateContact_RollbackOnAssociationFailure(t *testing.T) {
+	app, mock := setupContactTestEnv(t)
+
+	mock.ExpectQuery(`SELECT 1 FROM users WHERE user_id = \?`).
+		WithArgs(1).
+		WillReturnRows(sqlmock.NewRows([]string{"1"}).AddRow(1))
+
+	mock.ExpectBegin()
+	mock.ExpectExec(`INSERT INTO contacts`).
+		WillReturnResult(sqlmock.NewResult(7, 1))
+	mock.ExpectExec(`INSERT INTO user_contacts`).
+		WithArgs(1, 7).
+		WillReturnError(errors.New("constraint violation"))
+	mock.ExpectRollback()
+
+	req := httptest.NewRequest(http.MethodPost, "/contacts", bytes.NewReader([]byte(`{"contact_name":"Marie","phone_number":"0612345678"}`)))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+generateTestJWT(t, 1, "jean@etna.fr"))
+
+	resp, err := app.Test(req, -1)
+	if err != nil {
+		t.Fatalf("request error: %s", err)
+	}
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("expected status %d, got %d", http.StatusInternalServerError, resp.StatusCode)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("unmet SQL expectations: %s", err)
+	}
+}
 
 // TestCreateContact_Success: a valid contact is inserted inside a transaction,
 // linked to the authenticated user, and returned with its invite token.
