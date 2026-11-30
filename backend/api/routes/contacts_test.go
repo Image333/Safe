@@ -193,6 +193,96 @@ func TestDeleteContact_Forbidden(t *testing.T) {
 }
 
 // ============================================================================
+// PUT /contacts/:id
+// ============================================================================
+
+// TestUpdateContact_Forbidden: the ownership check runs before the update, so a
+// contact owned by another user is never rewritten.
+func TestUpdateContact_Forbidden(t *testing.T) {
+	app, mock := setupContactTestEnv(t)
+
+	mock.ExpectQuery(`SELECT 1 FROM contacts WHERE contact_id = \?`).
+		WithArgs(5).
+		WillReturnRows(sqlmock.NewRows([]string{"1"}).AddRow(1))
+	mock.ExpectQuery(`SELECT 1 FROM user_contacts WHERE user_id = \? AND contact_id = \?`).
+		WithArgs(1, 5).
+		WillReturnRows(sqlmock.NewRows([]string{"1"})) // empty -> ErrNoRows -> 403
+
+	req := httptest.NewRequest(http.MethodPut, "/contacts/5", bytes.NewReader([]byte(`{"contact_name":"Marie"}`)))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+generateTestJWT(t, 1, "jean@etna.fr"))
+
+	resp, err := app.Test(req, -1)
+	if err != nil {
+		t.Fatalf("request error: %s", err)
+	}
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected status %d, got %d", http.StatusForbidden, resp.StatusCode)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("unmet SQL expectations: %s", err)
+	}
+}
+
+// TestUpdateContact_Success: a partial payload keeps the untouched fields and the
+// response is read back from the row that was just written.
+func TestUpdateContact_Success(t *testing.T) {
+	app, mock := setupContactTestEnv(t)
+
+	columns := []string{"contact_id", "contact_name", "phone_number", "email", "contact_type", "priority_order", "telegram_chat_id", "invite_token", "telegram_linked_at"}
+
+	mock.ExpectQuery(`SELECT 1 FROM contacts WHERE contact_id = \?`).
+		WithArgs(5).
+		WillReturnRows(sqlmock.NewRows([]string{"1"}).AddRow(1))
+	mock.ExpectQuery(`SELECT 1 FROM user_contacts WHERE user_id = \? AND contact_id = \?`).
+		WithArgs(1, 5).
+		WillReturnRows(sqlmock.NewRows([]string{"1"}).AddRow(1))
+
+	mock.ExpectQuery(`SELECT c.contact_id, c.contact_name, c.phone_number, c.email, c.contact_type, c.priority_order`).
+		WithArgs(1, 5).
+		WillReturnRows(sqlmock.NewRows(columns).AddRow(5, "Marie", "0612345678", nil, nil, 1, nil, "tok", nil))
+
+	// Only phone_number is supplied: name, email, type and priority are reused from
+	// the stored row, and the suffix is derived from the new number.
+	mock.ExpectExec(`UPDATE contacts SET contact_name = \?, phone_number = \?, phone_suffix = \?, email = \?, contact_type = \?, priority_order = \?`).
+		WithArgs("Marie", "0698765432", "698765432", nil, "", 1, 5).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	mock.ExpectQuery(`SELECT c.contact_id, c.contact_name, c.phone_number, c.email, c.contact_type, c.priority_order`).
+		WithArgs(1, 5).
+		WillReturnRows(sqlmock.NewRows(columns).AddRow(5, "Marie", "0698765432", nil, nil, 1, nil, "tok", nil))
+
+	req := httptest.NewRequest(http.MethodPut, "/contacts/5", bytes.NewReader([]byte(`{"phone_number":"0698765432"}`)))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+generateTestJWT(t, 1, "jean@etna.fr"))
+
+	resp, err := app.Test(req, -1)
+	if err != nil {
+		t.Fatalf("request error: %s", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected status %d, got %d", http.StatusOK, resp.StatusCode)
+	}
+
+	var body struct {
+		Message string          `json:"message"`
+		Data    ContactResponse `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatalf("invalid JSON body: %s", err)
+	}
+	if body.Data.PhoneNumber != "0698765432" {
+		t.Errorf("phone_number attendu 0698765432, obtenu %q", body.Data.PhoneNumber)
+	}
+	if body.Data.ContactName != "Marie" || body.Data.PriorityOrder != 1 {
+		t.Errorf("les champs non fournis doivent rester identiques: %+v", body.Data)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Errorf("unmet SQL expectations: %s", err)
+	}
+}
+
+// ============================================================================
 // Helpers
 // ============================================================================
 
