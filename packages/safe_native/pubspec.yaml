@@ -1,0 +1,18 @@
+name: safe_native
+description: Code natif iOS de Safe (boutons volume, mot-clé vocal, icône alternative).
+version: 1.0.0
+publish_to: 'none'
+
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+  flutter: '>=3.3.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      ios:
+        pluginClass: SafeNativePlugin

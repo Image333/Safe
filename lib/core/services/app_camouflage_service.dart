@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 import '../storage/camouflage_storage.dart';
 
 class AppCamouflageService {
-  static const _iosAlternateIconName = 'calculator';
+  static const _iosAlternateIconName = 'CalculatorIcon';
   static const _channel = MethodChannel('safe/app_icon');
 
   final CamouflageStorage _storage;

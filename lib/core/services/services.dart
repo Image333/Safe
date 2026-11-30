@@ -8,6 +8,7 @@ export 'trusted_contacts_service.dart';
 export 'voice_trigger_service.dart';
 export 'speech_recognition_service.dart';
 export 'background_keep_alive_service.dart';
+export 'protection_readiness_service.dart';
 
 // Services audio et enregistrement
 export 'emergency_audio_service.dart';

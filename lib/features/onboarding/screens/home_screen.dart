@@ -10,6 +10,8 @@ import '../../../core/services/native_volume_trigger_service.dart';
 import '../../../core/services/audio_history_service.dart';
 import '../../../core/services/audio_sync_service.dart';
 import '../../../core/services/location_service.dart';
+import '../../../core/services/protection_readiness_service.dart';
+import 'package:permission_handler/permission_handler.dart' show openAppSettings;
 import '../../settings/auth_bottom_sheet.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -26,6 +28,7 @@ class _HomeScreenState extends State<HomeScreen>
   bool _isRecordingClip = false;
   bool _voiceArmed = false;
   bool _voiceActive = false;
+  List<ProtectionCheck> _readinessIssues = [];
   String? _lastClipPath;
   int _audioClipsCount = 0;
   bool _isAuthenticated = true; // masqué par défaut le temps du check
@@ -99,7 +102,67 @@ class _HomeScreenState extends State<HomeScreen>
     if (state == AppLifecycleState.resumed) {
       _loadVoiceState();
       _loadAudioClipsCount();
+      // L'utilisateur revient peut-être des Réglages : on met à jour l'état
+      if (_isProtected) _checkProtectionReadiness(request: false);
     }
+  }
+
+  /// Vérifie micro, localisation et (si mot-clé armé) reconnaissance vocale.
+  Future<ProtectionReadiness> _checkProtectionReadiness({bool request = true}) async {
+    final readiness = await ProtectionReadinessService(
+      voiceTriggerService: _voiceTriggerService,
+    ).check(keywordArmed: _voiceArmed, request: request);
+    if (mounted) setState(() => _readinessIssues = readiness.issues);
+    return readiness;
+  }
+
+  Future<void> _showReadinessDialog(ProtectionReadiness readiness) {
+    return showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Text(
+          readiness.canProtect ? 'Protection limitée' : 'Protection impossible',
+          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppColors.navy),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final c in readiness.checks)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Icon(
+                    c.ok ? Icons.check_circle : Icons.cancel,
+                    color: c.ok ? AppColors.green : AppColors.red,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(c.label, style: const TextStyle(fontWeight: FontWeight.w600, color: AppColors.gray)),
+                    if (!c.ok)
+                      Text(c.hint, style: const TextStyle(fontSize: 12, color: AppColors.grayMid, height: 1.4)),
+                  ])),
+                ]),
+              ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Plus tard', style: TextStyle(color: AppColors.grayMid)),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              Navigator.pop(dialogContext);
+              openAppSettings();
+            },
+            child: const Text('Ouvrir les réglages'),
+          ),
+        ],
+      ),
+    );
   }
 
   /// Recharge l'état de la surveillance vocale (armée + micro réellement actif)
@@ -189,6 +252,15 @@ class _HomeScreenState extends State<HomeScreen>
     }
   }
   Future<void> _toggleProtection(bool enabled) async {
+    if (enabled) {
+      final readiness = await _checkProtectionReadiness();
+      if (!mounted) return;
+      if (!readiness.allOk) await _showReadinessDialog(readiness);
+      if (!mounted || !readiness.canProtect) return;
+    } else {
+      setState(() => _readinessIssues = []);
+    }
+
     setState(() => _isProtected = enabled);
 
     if (enabled) {
@@ -311,7 +383,9 @@ class _HomeScreenState extends State<HomeScreen>
     String? notifyFeedback;
 
     try {
-      final token = await _authService.getToken();
+      final token = await _authService.isAuthenticated()
+          ? await _authService.getToken()
+          : null;
       if (token != null && token.isNotEmpty) {
         final position = await _locationService.getCurrentPosition();
         final alert = await _apiService.createAlert(
@@ -339,9 +413,18 @@ class _HomeScreenState extends State<HomeScreen>
             'Connectez-vous pour alerter vos contacts. Audio enregistré localement.';
       }
     } catch (e) {
-      notifyFeedback = e is ApiException
-          ? e.message
-          : 'Impossible d\'alerter les contacts';
+      if (e is ApiException && e.statusCode == 401) {
+        // Le token (valable 24 h) a expiré : on déconnecte pour que l'audio
+        // soit gardé en local au lieu d'échouer à la synchronisation.
+        await _authService.logout();
+        await _checkAuthStatus();
+        notifyFeedback =
+            'Session expirée : reconnectez-vous dans Paramètres pour alerter vos contacts. Audio enregistré localement.';
+      } else {
+        notifyFeedback = e is ApiException
+            ? e.message
+            : 'Impossible d\'alerter les contacts';
+      }
       if (kDebugMode) {
         print('createAlert error: $e');
       }
@@ -555,6 +638,9 @@ class _HomeScreenState extends State<HomeScreen>
                 ? '🎤 Écoute du mot-clé en cours'
                 : '⏸️ Mot-clé armé (suspendu hors plage horaire)')
             : 'Safe fonctionne en arrière-plan';
+    final String? readinessWarning = isActive && _readinessIssues.isNotEmpty
+        ? '⚠️ ${_readinessIssues.map((c) => c.label).join(', ')} : non autorisé'
+        : null;
     return AnimatedContainer(
       duration: const Duration(milliseconds: 400),
       margin: const EdgeInsets.fromLTRB(24, 16, 24, 0),
@@ -585,6 +671,17 @@ class _HomeScreenState extends State<HomeScreen>
             subtitle,
             style: TextStyle(fontSize: 12, color: (isActive ? AppColors.green : AppColors.red).withOpacity(0.8)),
           ),
+          if (readinessWarning != null)
+            GestureDetector(
+              onTap: () async {
+                final readiness = await _checkProtectionReadiness();
+                if (mounted && !readiness.allOk) await _showReadinessDialog(readiness);
+              },
+              child: Text(
+                readinessWarning,
+                style: const TextStyle(fontSize: 12, color: AppColors.orange, fontWeight: FontWeight.w600),
+              ),
+            ),
         ])),
         Switch(
           value: _isProtected,

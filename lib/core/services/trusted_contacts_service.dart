@@ -18,6 +18,10 @@ class TrustedContactsService {
 
   Future<List<TrustedContact>> loadLocal() => _storage.load();
 
+  /// Token de session, ou null si absent / expiré (24 h côté backend).
+  Future<String?> _validToken() async =>
+      await _auth.isAuthenticated() ? await _auth.getToken() : null;
+
   Future<void> saveLocal(List<TrustedContact> contacts) =>
       _storage.save(contacts);
 
@@ -28,7 +32,7 @@ class TrustedContactsService {
   /// d'écraser le cache local avec la liste distante.
   Future<List<TrustedContact>> load() async {
     final local = await _storage.load();
-    final token = await _auth.getToken();
+    final token = await _validToken();
     if (token == null || token.isEmpty) {
       return local;
     }
@@ -68,18 +72,26 @@ class TrustedContactsService {
     required String phone,
     String? email,
   }) async {
-    final token = await _auth.getToken();
+    final token = await _validToken();
     if (token != null && token.isNotEmpty) {
-      final created = await _api.createContact(
-        token: token,
-        contactName: name,
-        phoneNumber: phone,
-        email: email,
-      );
-      final list = await _storage.load();
-      list.add(created);
-      await _storage.save(list);
-      return created;
+      try {
+        final created = await _api.createContact(
+          token: token,
+          contactName: name,
+          phoneNumber: phone,
+          email: email,
+        );
+        final list = await _storage.load();
+        list.add(created);
+        await _storage.save(list);
+        return created;
+      } on ApiException catch (e) {
+        // Hors-ligne ou session expirée : on garde le contact en local,
+        // il sera poussé vers l'API au prochain chargement connecté.
+        final offlineOrExpired = e.statusCode == null || e.statusCode == 401;
+        if (!offlineOrExpired) rethrow;
+        if (e.statusCode == 401) await _auth.logout();
+      }
     }
 
     final local = TrustedContact(
@@ -94,7 +106,7 @@ class TrustedContactsService {
   }
 
   Future<void> remove(TrustedContact contact) async {
-    final token = await _auth.getToken();
+    final token = await _validToken();
     if (token != null &&
         token.isNotEmpty &&
         contact.contactId != null &&
@@ -123,7 +135,7 @@ class TrustedContactsService {
       return contact;
     }
 
-    final token = await _auth.getToken();
+    final token = await _validToken();
     if (token == null || token.isEmpty) {
       throw ApiException(
         'Connectez-vous pour générer le lien d\'invitation Telegram.',
