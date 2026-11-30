@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"gpe/routes"
 	_ "gpe/routes"
@@ -54,7 +55,11 @@ func main() {
 
 	log.Println("Db up")
 	log.Println("Run database migration...")
-	if err := runMigrations(db, dbName); err != nil {
+	m, err := newMigrator(db, dbName)
+	if err != nil {
+		log.Fatalf("Migration init failed : %v", err)
+	}
+	if err := runMigrations(m); err != nil {
 		log.Fatalf("Migration failed : %v", err)
 	}
 	log.Println("Database updated")
@@ -137,27 +142,34 @@ func getEnv(key, fallback string) string {
 	return fallback
 }
 
-func runMigrations(db *sql.DB, dbName string) error {
+// migrator is the golang-migrate surface runMigrations depends on; hiding it behind an
+// interface keeps the error handling testable without a live database.
+type migrator interface {
+	Up() error
+}
+
+// newMigrator opens the file source holding the migrations.
+func newMigrator(db *sql.DB, dbName string) (migrator, error) {
 	driver, err := mysql.WithInstance(db, &mysql.Config{})
 	if err != nil {
-		return fmt.Errorf("impossible de créer le driver de migration: %w", err)
+		return nil, fmt.Errorf("impossible de créer le driver de migration: %w", err)
 	}
 
-	m, err := migrate.NewWithDatabaseInstance(
-		"file://migrations",
-		dbName,
-		driver,
-	)
+	m, err := migrate.NewWithDatabaseInstance("file://migrations", dbName, driver)
 	if err != nil {
-		return fmt.Errorf("erreur initialisation migrate: %w", err)
+		return nil, fmt.Errorf("erreur initialisation migrate: %w", err)
 	}
 
-	err = m.Up()
-	if err != nil && err != migrate.ErrNoChange {
+	return m, nil
+}
+
+func runMigrations(m migrator) error {
+	err := m.Up()
+	if err != nil && !errors.Is(err, migrate.ErrNoChange) {
 		return fmt.Errorf("erreur durant l'exécution des migrations: %w", err)
 	}
 
-	if err == migrate.ErrNoChange {
+	if errors.Is(err, migrate.ErrNoChange) {
 		log.Println("Aucun changement détecté (la base est déjà à jour).")
 	} else {
 		log.Println("Nouvelles tables créées avec succès.")
