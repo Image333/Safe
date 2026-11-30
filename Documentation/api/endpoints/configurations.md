@@ -13,6 +13,8 @@ Key points :
 >
 > See: **[JWT Authentication](../users.md#authentication---user-login)**
 
+> **Ownership:** a configuration belongs to the user referenced by `users.config_id`. Creating one attaches it to the caller, `GET /configurations` lists only the caller's configuration, and reading, updating or deleting a configuration owned by another user answers `403 Forbidden`.
+
 ---
 
 # Create Configuration

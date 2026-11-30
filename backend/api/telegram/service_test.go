@@ -167,3 +167,150 @@ func TestSendAudioFile_Payload(t *testing.T) {
 		t.Errorf("contenu inattendu: %q", content)
 	}
 }
+
+// TestNewService_MissingToken: without a bot token the service stays nil, which is
+// how main.go disables Telegram; every send then reports "telegram non configuré".
+func TestNewService_MissingToken(t *testing.T) {
+	t.Setenv("TELEGRAM_BOT_TOKEN", "")
+	if s := NewService(); s != nil {
+		t.Errorf("service attendu nil sans token, obtenu %+v", s)
+	}
+}
+
+// TestNewService_Defaults: username and API base fall back to the documented
+// defaults, and an empty allow-list leaves audio sending disabled.
+func TestNewService_Defaults(t *testing.T) {
+	t.Setenv("TELEGRAM_BOT_TOKEN", "123:abc")
+	t.Setenv("TELEGRAM_BOT_USERNAME", "")
+	t.Setenv("TELEGRAM_AUDIO_ALLOWED_URLS", "")
+
+	s := NewService()
+	if s == nil {
+		t.Fatal("service attendu dès qu'un token est présent")
+	}
+	if s.BotUsername() != "SafeAlertBot" {
+		t.Errorf("username attendu SafeAlertBot, obtenu %q", s.BotUsername())
+	}
+	if s.apiBase != defaultAPIBase {
+		t.Errorf("apiBase attendue %q, obtenue %q", defaultAPIBase, s.apiBase)
+	}
+	if len(s.audioSources) != 0 {
+		t.Errorf("aucune source audio attendue, obtenu %v", s.audioSources)
+	}
+
+	t.Setenv("TELEGRAM_AUDIO_ALLOWED_URLS", "http://minio-service:9000/audio-bucket")
+	if len(NewService().audioSources) != 1 {
+		t.Errorf("une source attendue, obtenu %v", NewService().audioSources)
+	}
+}
+
+// TestBotUsername_NilServiceUsesEnv: handlers call BotUsername on a nil service when
+// Telegram is disabled, so the env fallback must still answer.
+func TestBotUsername_NilServiceUsesEnv(t *testing.T) {
+	t.Setenv("TELEGRAM_BOT_USERNAME", "EnvBot")
+
+	var s *Service
+	if s.BotUsername() != "EnvBot" {
+		t.Errorf("fallback env attendu EnvBot, obtenu %q", s.BotUsername())
+	}
+
+	s = &Service{botUser: "FieldBot"}
+	if s.BotUsername() != "FieldBot" {
+		t.Errorf("username attendu FieldBot, obtenu %q", s.BotUsername())
+	}
+}
+
+// TestInviteLink: the deep link carries the invite token as the /start parameter, on
+// a configured service and on a nil one.
+func TestInviteLink(t *testing.T) {
+	t.Setenv("TELEGRAM_BOT_USERNAME", "EnvBot")
+
+	var s *Service
+	if got := s.InviteLink("tok"); got != "https://t.me/EnvBot?start=tok" {
+		t.Errorf("lien attendu https://t.me/EnvBot?start=tok, obtenu %q", got)
+	}
+
+	s = &Service{botUser: "FieldBot"}
+	if got := s.InviteLink("tok"); got != "https://t.me/FieldBot?start=tok" {
+		t.Errorf("lien attendu https://t.me/FieldBot?start=tok, obtenu %q", got)
+	}
+}
+
+// TestSendContactRequestKeyboard_Payload: the keyboard must reach the API as
+// reply_markup with a single contact-request button, otherwise the bot never asks for
+// the number.
+func TestSendContactRequestKeyboard_Payload(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/bottest-token/sendMessage" {
+			t.Errorf("chemin inattendu: %s", r.URL.Path)
+		}
+		_ = json.NewDecoder(r.Body).Decode(&got)
+	}))
+	defer srv.Close()
+
+	s := &Service{token: "test-token", apiBase: srv.URL, httpClient: srv.Client()}
+	if err := s.SendContactRequestKeyboard(42, "Partage ton numéro"); err != nil {
+		t.Fatalf("erreur inattendue: %s", err)
+	}
+
+	markup, ok := got["reply_markup"].(map[string]any)
+	if !ok {
+		t.Fatalf("reply_markup attendu, obtenu %v", got["reply_markup"])
+	}
+	if resize, _ := markup["resize_keyboard"].(bool); !resize {
+		t.Errorf("resize_keyboard attendu true, obtenu %v", markup["resize_keyboard"])
+	}
+	if oneTime, _ := markup["one_time_keyboard"].(bool); !oneTime {
+		t.Errorf("one_time_keyboard attendu true, obtenu %v", markup["one_time_keyboard"])
+	}
+	row, ok := markup["keyboard"].([]any)
+	if !ok || len(row) != 1 {
+		t.Fatalf("keyboard attendu en une ligne, obtenu %v", markup["keyboard"])
+	}
+	button, ok := row[0].([]any)[0].(map[string]any)
+	if !ok || button["request_contact"] != true || button["text"] != "Partager mon numéro" {
+		t.Errorf("bouton attendu request_contact=true, obtenu %v", row)
+	}
+	if got["chat_id"] != float64(42) || got["text"] != "Partage ton numéro" {
+		t.Errorf("payload inattendu: %v", got)
+	}
+}
+
+// TestRemoveKeyboard_Payload: the confirmation must clear the keyboard, otherwise it
+// stays pinned above the chat after the number was shared.
+func TestRemoveKeyboard_Payload(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&got)
+	}))
+	defer srv.Close()
+
+	s := &Service{token: "test-token", apiBase: srv.URL, httpClient: srv.Client()}
+	if err := s.RemoveKeyboard(42, "Numéro reçu"); err != nil {
+		t.Fatalf("erreur inattendue: %s", err)
+	}
+	markup, ok := got["reply_markup"].(map[string]any)
+	if !ok || markup["remove_keyboard"] != true {
+		t.Errorf("remove_keyboard attendu true, obtenu %v", got["reply_markup"])
+	}
+	if got["text"] != "Numéro reçu" {
+		t.Errorf("text attendu, obtenu %v", got["text"])
+	}
+}
+
+// TestSendContactRequestKeyboard_StatusError: a rejected API call must surface as an
+// error so the caller knows the keyboard was not delivered.
+func TestSendContactRequestKeyboard_StatusError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte("bad gateway"))
+	}))
+	defer srv.Close()
+
+	s := &Service{token: "test-token", apiBase: srv.URL, httpClient: srv.Client()}
+	err := s.SendContactRequestKeyboard(1, "x")
+	if err == nil || !strings.Contains(err.Error(), "502") {
+		t.Errorf("erreur 502 attendue, obtenue: %v", err)
+	}
+}

@@ -36,6 +36,16 @@ type UserResponse struct {
 	ConfigID         *int   `json:"config_id"`
 }
 
+// checkAccountOwnership compares the email in the path with the email carried by
+// the JWT: an account can be read or deleted only by its owner.
+func checkAccountOwnership(c *fiber.Ctx, emailParam string) (int, string) {
+	tokenEmail, _ := c.Locals("email").(string)
+	if tokenEmail != emailParam {
+		return fiber.StatusForbidden, "Ce compte ne vous appartient pas"
+	}
+	return 0, ""
+}
+
 func RegisterUserRoutes(router fiber.Router, db *sql.DB, keyMiddleware fiber.Handler) {
 
 	//
@@ -160,6 +170,10 @@ func RegisterUserRoutes(router fiber.Router, db *sql.DB, keyMiddleware fiber.Han
 			})
 		}
 
+		if code, msg := checkAccountOwnership(c, emailParam); code != 0 {
+			return c.Status(code).JSON(fiber.Map{"error": msg})
+		}
+
 		query := `DELETE FROM users WHERE email = ?`
 
 		result, err := db.Exec(query, emailParam)
@@ -196,6 +210,10 @@ func RegisterUserRoutes(router fiber.Router, db *sql.DB, keyMiddleware fiber.Han
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
 				"error": "Email requis dans l'URL",
 			})
+		}
+
+		if code, msg := checkAccountOwnership(c, emailParam); code != 0 {
+			return c.Status(code).JSON(fiber.Map{"error": msg})
 		}
 
 		query := `SELECT user_id, name, firstname, email, registration_date, role_id, config_id
