@@ -78,6 +78,11 @@ L’URL `blob_url` doit être joignable **depuis le serveur API** (c’est lui q
 | Flutter | `LocationService`, `TrustedContactsService`, `TelegramInviteSheet`, `_triggerAlert` / `AudioSyncService` / `MinioUploadService`, `VoiceTriggerService` |
 | Config | `TELEGRAM_*` en variables d’environnement de l’API ; MinIO via `ApiConfig` / `--dart-define=MINIO_*` |
 
+## Réception des messages du bot
+
+- **Par défaut : long polling** (`TELEGRAM_UPDATES_MODE=polling`). L’API appelle elle-même `getUpdates` : pas de tunnel, pas d’HTTPS public, pas de `setWebhook`. Le webhook éventuel est supprimé au démarrage. Une seule réplique doit tourner (Telegram n’accepte qu’un lecteur `getUpdates` par bot).
+- Mode webhook (`TELEGRAM_UPDATES_MODE=webhook`) : voir ci-dessous.
+
 ## Webhook
 
 - Endpoint public : `POST /api/v1/telegram/webhook` (**sans JWT / X-API-Key**).
