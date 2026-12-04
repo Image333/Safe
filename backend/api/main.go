@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"gpe/routes"
 	_ "gpe/routes"
+	"gpe/storage"
 	"gpe/telegram"
 	"log"
 	"os"
@@ -104,8 +105,14 @@ func main() {
 		log.Println("API Key auth DÉSACTIVÉE (clés manquantes)")
 	}
 
+	// Object storage — deleting an audio record must remove the clip it points at
+	store, err := storage.New(getEnv("MINIO_ENDPOINT", "minio-service:9000"), getEnv("MINIO_ACCESS_KEY", ""), getEnv("MINIO_SECRET_KEY", ""))
+	if err != nil {
+		log.Fatalf("Storage: %v", err)
+	}
+
 	routes.RegisterUserRoutes(api, db, keyMiddleware)
-	audioNotifier := routes.RegisterAudioRoutes(api, db, keyMiddleware, tg)
+	audioNotifier := routes.RegisterAudioRoutes(api, db, keyMiddleware, tg, store)
 	routes.RegisterConfigurationRoutes(api, db, keyMiddleware)
 	alertNotifier := routes.RegisterAlertRoutes(api, db, keyMiddleware, tg)
 	routes.RegisterContactRoutes(api, db, keyMiddleware, tg)

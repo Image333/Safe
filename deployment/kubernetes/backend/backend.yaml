@@ -34,6 +34,20 @@ spec:
         # refused (SSRF guard). Empty disables audio delivery to contacts.
         - name: TELEGRAM_AUDIO_ALLOWED_URLS
           value: "http://minio-service:9000/audio-bucket/"
+        # Deleting an audio record also removes the clip from the bucket, which needs the
+        # bucket credentials.
+        - name: MINIO_ENDPOINT
+          value: "minio-service:9000"
+        - name: MINIO_ACCESS_KEY
+          valueFrom:
+            secretKeyRef:
+              name: minio-secret
+              key: root-user
+        - name: MINIO_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: minio-secret
+              key: root-password
         readinessProbe:
           httpGet:
             path: /health

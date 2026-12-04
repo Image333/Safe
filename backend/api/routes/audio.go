@@ -29,9 +29,15 @@ type CreateAudioRequest struct {
 	Format   string `json:"format"`
 }
 
+// ObjectRemover deletes a stored clip. It sits behind an interface so the delete
+// handler can be tested without a bucket.
+type ObjectRemover interface {
+	Remove(blobURL string) error
+}
+
 // RegisterAudioRoutes enregistre tous les endpoints audio
 // tg peut être nil : le clip n'est alors pas transmis aux contacts Telegram
-func RegisterAudioRoutes(router fiber.Router, db *sql.DB, keyMiddleware fiber.Handler, tg *telegram.Service) *Notifier {
+func RegisterAudioRoutes(router fiber.Router, db *sql.DB, keyMiddleware fiber.Handler, tg *telegram.Service, store ObjectRemover) *Notifier {
 	var notifier *Notifier
 	if tg != nil {
 		notifier = NewNotifier(tg, audioNotifyWorkers, audioNotifyQueue, audioNotifyAttempts)
@@ -41,6 +47,7 @@ func RegisterAudioRoutes(router fiber.Router, db *sql.DB, keyMiddleware fiber.Ha
 	router.Get("/alerts/:alertId/audio", keyMiddleware, ProtectedRoute(), getAudioByAlert(db))
 	router.Get("/me/audio", keyMiddleware, ProtectedRoute(), getMyAudio(db))
 	router.Post("/alerts/:alertId/audio", keyMiddleware, ProtectedRoute(), createAudio(db, notifier))
+	router.Delete("/audio/:id", keyMiddleware, ProtectedRoute(), deleteAudio(db, store))
 
 	return notifier
 }
@@ -279,6 +286,48 @@ func createAudio(db *sql.DB, notifier *Notifier) fiber.Handler {
 			"message":  "Enregistrement audio créé avec succès",
 			"audio_id": newID,
 		})
+	}
+}
+
+// DELETE /api/v1/audio/:id — Supprime un enregistrement audio et son objet
+func deleteAudio(db *sql.DB, store ObjectRemover) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		audioID, err := strconv.Atoi(c.Params("id"))
+		if err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "ID audio invalide"})
+		}
+
+		userID := getCurrentUserID(c)
+
+		var blobURL string
+		var alertID int
+		err = db.QueryRow(`SELECT blob_url, alert_id FROM audio_records WHERE audio_id = ?`, audioID).Scan(&blobURL, &alertID)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "Audio non trouvé"})
+			}
+			log.Printf("Erreur SQL sélection audio: %v", err)
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Erreur serveur"})
+		}
+
+		// The clip belongs to whoever owns its alert.
+		if code, msg := checkAlertOwnership(db, alertID, userID); code != 0 {
+			return c.Status(code).JSON(fiber.Map{"error": msg})
+		}
+
+		// The object goes first: if the storage call fails nothing was removed and the
+		// client can retry, instead of leaving an orphan object behind the row.
+		if err := store.Remove(blobURL); err != nil {
+			log.Printf("Erreur suppression objet MinIO: %v", err)
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Impossible de supprimer le fichier audio"})
+		}
+
+		if _, err := db.Exec(`DELETE FROM audio_records WHERE audio_id = ?`, audioID); err != nil {
+			log.Printf("Erreur SQL DELETE audio: %v", err)
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Erreur serveur"})
+		}
+
+		return c.Status(fiber.StatusOK).JSON(fiber.Map{"message": "Audio supprimé"})
 	}
 }
 
