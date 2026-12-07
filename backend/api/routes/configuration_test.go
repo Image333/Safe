@@ -44,6 +44,12 @@ func TestCreateConfiguration_Success(t *testing.T) {
 		WithArgs("help", "Weather").
 		WillReturnResult(sqlmock.NewResult(1, 1))
 
+	// Creating a configuration must attach it to the caller, otherwise the creator
+	// owns nothing and can never read it back.
+	mock.ExpectExec(`UPDATE users SET config_id = \? WHERE user_id = \?`).
+		WithArgs(1, 1).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
 	body := CreateConfigurationRequest{AlertWord: "help", AppDisguise: "Weather"}
 	jsonBody, _ := json.Marshal(body)
 	req := httptest.NewRequest(http.MethodPost, "/configurations", bytes.NewReader(jsonBody))
@@ -142,6 +148,10 @@ func TestCreateConfiguration_WithoutJWT(t *testing.T) {
 func TestGetConfiguration_Success(t *testing.T) {
 	app, mock := setupConfigurationTestEnv(t)
 
+	mock.ExpectQuery(`SELECT user_id FROM users WHERE config_id = \?`).
+		WithArgs(1).
+		WillReturnRows(sqlmock.NewRows([]string{"user_id"}).AddRow(1))
+
 	colonnes := []string{"config_id", "alert_word", "app_disguise"}
 	mock.ExpectQuery(`SELECT config_id, alert_word, app_disguise FROM configurations WHERE config_id = \?`).
 		WithArgs(1).
@@ -170,13 +180,17 @@ func TestGetConfiguration_Success(t *testing.T) {
 	}
 }
 
-// TestGetConfiguration_NotFound: an unknown ID returns 404.
+// TestGetConfiguration_NotFound: an unknown ID answers 404 at the ownership
+// lookup, and the configuration row is never read.
 func TestGetConfiguration_NotFound(t *testing.T) {
 	app, mock := setupConfigurationTestEnv(t)
 
+	mock.ExpectQuery(`SELECT user_id FROM users WHERE config_id = \?`).
+		WithArgs(99).
+		WillReturnRows(sqlmock.NewRows([]string{"user_id"})) // empty row set -> sql.ErrNoRows
 	mock.ExpectQuery(`SELECT config_id, alert_word, app_disguise FROM configurations WHERE config_id = \?`).
 		WithArgs(99).
-		WillReturnRows(sqlmock.NewRows([]string{})) // empty row set -> sql.ErrNoRows
+		WillReturnRows(sqlmock.NewRows([]string{}))
 
 	req := httptest.NewRequest(http.MethodGet, "/configurations/99", nil)
 	req.Header.Set("Authorization", "Bearer "+generateTestJWT(t, 1, "jean@etna.fr"))
@@ -184,7 +198,11 @@ func TestGetConfiguration_NotFound(t *testing.T) {
 	resp, _ := app.Test(req, -1)
 
 	if resp.StatusCode != http.StatusNotFound {
-		t.Errorf("Statut attendu: %d, obtenu: %d", http.StatusNotFound, resp.StatusCode)
+		t.Fatalf("Statut attendu: %d, obtenu: %d", http.StatusNotFound, resp.StatusCode)
+	}
+
+	if err := mock.ExpectationsWereMet(); err == nil {
+		t.Errorf("La ligne ne doit pas être lue quand la possession échoue")
 	}
 }
 
@@ -208,15 +226,15 @@ func TestGetConfiguration_InvalidID(t *testing.T) {
 // ============================================================================
 
 // TestListConfigurations_Success: the collection is returned as {count, data[]}
-// with one entry per row.
+// with one entry per row, limited to the caller's own configuration.
 func TestListConfigurations_Success(t *testing.T) {
 	app, mock := setupConfigurationTestEnv(t)
 
 	colonnes := []string{"config_id", "alert_word", "app_disguise"}
-	mock.ExpectQuery(`SELECT config_id, alert_word, app_disguise FROM configurations ORDER BY config_id`).
+	mock.ExpectQuery(`SELECT config_id, alert_word, app_disguise\s+FROM configurations\s+WHERE config_id = \(SELECT config_id FROM users WHERE user_id = \?\)`).
+		WithArgs(1).
 		WillReturnRows(sqlmock.NewRows(colonnes).
-			AddRow(1, "help", "Weather").
-			AddRow(2, "sos", "Notes"))
+			AddRow(1, "help", "Weather"))
 
 	req := httptest.NewRequest(http.MethodGet, "/configurations", nil)
 	req.Header.Set("Authorization", "Bearer "+generateTestJWT(t, 1, "jean@etna.fr"))
@@ -240,9 +258,13 @@ func TestListConfigurations_Success(t *testing.T) {
 // ============================================================================
 
 // TestUpdateConfiguration_Success: a valid payload updates the row and returns
-// 200.
+// 200 for the owner.
 func TestUpdateConfiguration_Success(t *testing.T) {
 	app, mock := setupConfigurationTestEnv(t)
+
+	mock.ExpectQuery(`SELECT user_id FROM users WHERE config_id = \?`).
+		WithArgs(1).
+		WillReturnRows(sqlmock.NewRows([]string{"user_id"}).AddRow(1))
 
 	mock.ExpectExec(`UPDATE configurations SET alert_word = \?, app_disguise = \? WHERE config_id = \?`).
 		WithArgs("tonnerre", "Calculette", 1).
@@ -268,13 +290,17 @@ func TestUpdateConfiguration_Success(t *testing.T) {
 	}
 }
 
-// TestUpdateConfiguration_NotFound: zero affected rows maps to a 404.
+// TestUpdateConfiguration_NotFound: an unknown ID answers 404 at the ownership
+// lookup, so the UPDATE never runs.
 func TestUpdateConfiguration_NotFound(t *testing.T) {
 	app, mock := setupConfigurationTestEnv(t)
 
+	mock.ExpectQuery(`SELECT user_id FROM users WHERE config_id = \?`).
+		WithArgs(99).
+		WillReturnRows(sqlmock.NewRows([]string{"user_id"})) // empty row set -> sql.ErrNoRows
 	mock.ExpectExec(`UPDATE configurations SET alert_word = \?, app_disguise = \? WHERE config_id = \?`).
 		WithArgs("tonnerre", "Calculette", 99).
-		WillReturnResult(sqlmock.NewResult(0, 0)) // 0 rows affected
+		WillReturnResult(sqlmock.NewResult(0, 1))
 
 	body := UpdateConfigurationRequest{AlertWord: "tonnerre", AppDisguise: "Calculette"}
 	jsonBody, _ := json.Marshal(body)
@@ -285,7 +311,11 @@ func TestUpdateConfiguration_NotFound(t *testing.T) {
 	resp, _ := app.Test(req, -1)
 
 	if resp.StatusCode != http.StatusNotFound {
-		t.Errorf("Statut attendu: %d, obtenu: %d", http.StatusNotFound, resp.StatusCode)
+		t.Fatalf("Statut attendu: %d, obtenu: %d", http.StatusNotFound, resp.StatusCode)
+	}
+
+	if err := mock.ExpectationsWereMet(); err == nil {
+		t.Errorf("L'UPDATE ne doit pas être exécuté quand la possession échoue")
 	}
 }
 
@@ -311,9 +341,14 @@ func TestUpdateConfiguration_MissingFields(t *testing.T) {
 // DELETE /configurations/:id
 // ============================================================================
 
-// TestDeleteConfiguration_Success: deleting an existing row returns 200.
+// TestDeleteConfiguration_Success: deleting an existing row returns 200 for the
+// owner.
 func TestDeleteConfiguration_Success(t *testing.T) {
 	app, mock := setupConfigurationTestEnv(t)
+
+	mock.ExpectQuery(`SELECT user_id FROM users WHERE config_id = \?`).
+		WithArgs(1).
+		WillReturnRows(sqlmock.NewRows([]string{"user_id"}).AddRow(1))
 
 	mock.ExpectExec(`DELETE FROM configurations WHERE config_id = \?`).
 		WithArgs(1).
@@ -336,13 +371,17 @@ func TestDeleteConfiguration_Success(t *testing.T) {
 	}
 }
 
-// TestDeleteConfiguration_NotFound: deleting an unknown row returns 404.
+// TestDeleteConfiguration_NotFound: an unknown ID answers 404 at the ownership
+// lookup, so the DELETE never runs.
 func TestDeleteConfiguration_NotFound(t *testing.T) {
 	app, mock := setupConfigurationTestEnv(t)
 
+	mock.ExpectQuery(`SELECT user_id FROM users WHERE config_id = \?`).
+		WithArgs(99).
+		WillReturnRows(sqlmock.NewRows([]string{"user_id"})) // empty row set -> sql.ErrNoRows
 	mock.ExpectExec(`DELETE FROM configurations WHERE config_id = \?`).
 		WithArgs(99).
-		WillReturnResult(sqlmock.NewResult(0, 0)) // 0 rows affected
+		WillReturnResult(sqlmock.NewResult(0, 1))
 
 	req := httptest.NewRequest(http.MethodDelete, "/configurations/99", nil)
 	req.Header.Set("Authorization", "Bearer "+generateTestJWT(t, 1, "jean@etna.fr"))
@@ -350,6 +389,103 @@ func TestDeleteConfiguration_NotFound(t *testing.T) {
 	resp, _ := app.Test(req, -1)
 
 	if resp.StatusCode != http.StatusNotFound {
-		t.Errorf("Statut attendu: %d, obtenu: %d", http.StatusNotFound, resp.StatusCode)
+		t.Fatalf("Statut attendu: %d, obtenu: %d", http.StatusNotFound, resp.StatusCode)
+	}
+
+	if err := mock.ExpectationsWereMet(); err == nil {
+		t.Errorf("Le DELETE ne doit pas être exécuté quand la possession échoue")
+	}
+}
+
+// ============================================================================
+// Ownership — a configuration is the caller's own via users.config_id
+// ============================================================================
+
+// TestGetConfiguration_ForbiddenOtherUser: configuration 2 belongs to user 2, so
+// user 1 must get 403 instead of its alert word.
+func TestGetConfiguration_ForbiddenOtherUser(t *testing.T) {
+	app, mock := setupConfigurationTestEnv(t)
+
+	mock.ExpectQuery(`SELECT user_id FROM users WHERE config_id = \?`).
+		WithArgs(2).
+		WillReturnRows(sqlmock.NewRows([]string{"user_id"}).AddRow(2))
+
+	req := httptest.NewRequest(http.MethodGet, "/configurations/2", nil)
+	req.Header.Set("Authorization", "Bearer "+generateTestJWT(t, 1, "jean@etna.fr"))
+
+	resp, err := app.Test(req, -1)
+	if err != nil {
+		t.Fatalf("Erreur requête: %s", err)
+	}
+
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("Statut attendu: %d, obtenu: %d", http.StatusForbidden, resp.StatusCode)
+	}
+
+	var body map[string]string
+	json.NewDecoder(resp.Body).Decode(&body)
+	if body["error"] == "" {
+		t.Errorf("Le refus doit nommer la possession, pas seulement le statut")
+	}
+}
+
+// TestUpdateConfiguration_ForbiddenOtherUser: a valid payload must not modify a
+// configuration owned by another user.
+func TestUpdateConfiguration_ForbiddenOtherUser(t *testing.T) {
+	app, mock := setupConfigurationTestEnv(t)
+
+	mock.ExpectQuery(`SELECT user_id FROM users WHERE config_id = \?`).
+		WithArgs(2).
+		WillReturnRows(sqlmock.NewRows([]string{"user_id"}).AddRow(2))
+	mock.ExpectExec(`UPDATE configurations SET alert_word = \?, app_disguise = \? WHERE config_id = \?`).
+		WithArgs("tonnerre", "Calculette", 2).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	body := UpdateConfigurationRequest{AlertWord: "tonnerre", AppDisguise: "Calculette"}
+	jsonBody, _ := json.Marshal(body)
+	req := httptest.NewRequest(http.MethodPut, "/configurations/2", bytes.NewReader(jsonBody))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+generateTestJWT(t, 1, "jean@etna.fr"))
+
+	resp, err := app.Test(req, -1)
+	if err != nil {
+		t.Fatalf("Erreur requête: %s", err)
+	}
+
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("Statut attendu: %d, obtenu: %d", http.StatusForbidden, resp.StatusCode)
+	}
+
+	if err := mock.ExpectationsWereMet(); err == nil {
+		t.Errorf("L'UPDATE ne doit pas être exécuté pour une configuration tierce")
+	}
+}
+
+// TestDeleteConfiguration_ForbiddenOtherUser: deleting a configuration owned by
+// another user is refused before any DELETE runs.
+func TestDeleteConfiguration_ForbiddenOtherUser(t *testing.T) {
+	app, mock := setupConfigurationTestEnv(t)
+
+	mock.ExpectQuery(`SELECT user_id FROM users WHERE config_id = \?`).
+		WithArgs(2).
+		WillReturnRows(sqlmock.NewRows([]string{"user_id"}).AddRow(2))
+	mock.ExpectExec(`DELETE FROM configurations WHERE config_id = \?`).
+		WithArgs(2).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	req := httptest.NewRequest(http.MethodDelete, "/configurations/2", nil)
+	req.Header.Set("Authorization", "Bearer "+generateTestJWT(t, 1, "jean@etna.fr"))
+
+	resp, err := app.Test(req, -1)
+	if err != nil {
+		t.Fatalf("Erreur requête: %s", err)
+	}
+
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("Statut attendu: %d, obtenu: %d", http.StatusForbidden, resp.StatusCode)
+	}
+
+	if err := mock.ExpectationsWereMet(); err == nil {
+		t.Errorf("Le DELETE ne doit pas être exécuté pour une configuration tierce")
 	}
 }
