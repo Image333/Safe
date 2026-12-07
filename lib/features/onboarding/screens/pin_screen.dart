@@ -37,6 +37,7 @@ class _PinScreenState extends State<PinScreen> {
   double? _firstOperand;
   String? _operator;
   bool _waitingForSecond = false;
+  bool _justEvaluated = false;
 
   bool get _isUnlock => widget.mode == PinScreenMode.unlock;
 
@@ -85,6 +86,12 @@ class _PinScreenState extends State<PinScreen> {
   void _onDigit(String d) {
     setState(() {
       _error = null;
+      if (_justEvaluated) {
+        // Comme une vraie calculatrice : un chiffre après « = » démarre un nouveau calcul
+        _justEvaluated = false;
+        _input = '';
+        _display = '0';
+      }
       if (_showsExpression) _updateExpressionOnDigit(d);
       if (_waitingForSecond) {
         _input = d;
@@ -104,11 +111,42 @@ class _PinScreenState extends State<PinScreen> {
 
   void _onOperator(String op) {
     setState(() {
+      _justEvaluated = false;
+      // Enchaînement (ex : 2 + 3 +) : calcule le résultat intermédiaire
+      if (_firstOperand != null && _operator != null && !_waitingForSecond) {
+        final second = double.tryParse(_display);
+        if (second != null) {
+          _display = _formatResult(_compute(_firstOperand!, _operator!, second));
+          _input = _display;
+        }
+      }
       if (_showsExpression) _expression = '$_display $op';
       _firstOperand = double.tryParse(_display);
       _operator = op;
       _waitingForSecond = true;
     });
+  }
+
+  double _compute(double first, String op, double second) {
+    switch (op) {
+      case '+':
+        return first + second;
+      case '−':
+        return first - second;
+      case '×':
+        return first * second;
+      case '÷':
+        return second != 0 ? first / second : double.nan;
+      default:
+        return second;
+    }
+  }
+
+  String _formatResult(double result) {
+    if (result.isNaN || result.isInfinite) return 'Erreur';
+    return result == result.truncateToDouble()
+        ? result.toInt().toString()
+        : result.toStringAsFixed(2);
   }
 
   void _onClear() {
@@ -119,6 +157,7 @@ class _PinScreenState extends State<PinScreen> {
       _firstOperand = null;
       _operator = null;
       _waitingForSecond = false;
+      _justEvaluated = false;
       _error = null;
     });
   }
@@ -126,6 +165,7 @@ class _PinScreenState extends State<PinScreen> {
   void _onDelete() {
     setState(() {
       _error = null;
+      if (_justEvaluated) return;
       if (_showsExpression && _expression.isNotEmpty) {
         _expression = _expression.substring(0, _expression.length - 1);
       }
@@ -153,32 +193,13 @@ class _PinScreenState extends State<PinScreen> {
   }
 
   void _onEqual() {
+    if (_justEvaluated) return;
     String resultStr;
 
     if (_firstOperand != null && _operator != null) {
       final second = double.tryParse(_display);
       if (second == null) return;
-
-      double result;
-      switch (_operator) {
-        case '+':
-          result = _firstOperand! + second;
-          break;
-        case '−':
-          result = _firstOperand! - second;
-          break;
-        case '×':
-          result = _firstOperand! * second;
-          break;
-        case '÷':
-          result = second != 0 ? _firstOperand! / second : double.nan;
-          break;
-        default:
-          return;
-      }
-      resultStr = result == result.truncateToDouble()
-          ? result.toInt().toString()
-          : result.toStringAsFixed(2);
+      resultStr = _formatResult(_compute(_firstOperand!, _operator!, second));
     } else {
       if (_display == '0' || _display.isEmpty) return;
       resultStr = _display;
@@ -191,6 +212,7 @@ class _PinScreenState extends State<PinScreen> {
       _firstOperand = null;
       _operator = null;
       _waitingForSecond = false;
+      _justEvaluated = true;
     });
 
     _checkSecret(resultStr);
@@ -205,17 +227,8 @@ class _PinScreenState extends State<PinScreen> {
           AppRouter.home,
           (_) => false,
         );
-      } else {
-        setState(() {
-          _error = null;
-          _display = '0';
-          _input = '';
-          _expression = '';
-          _firstOperand = null;
-          _operator = null;
-          _waitingForSecond = false;
-        });
       }
+      // Mauvais code : on laisse le résultat affiché comme une vraie calculatrice
       return;
     }
 
@@ -240,6 +253,7 @@ class _PinScreenState extends State<PinScreen> {
         _firstOperand = null;
         _operator = null;
         _waitingForSecond = false;
+        _justEvaluated = false;
       });
     }
   }

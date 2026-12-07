@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -93,6 +94,14 @@ func main() {
 	// protégé par TELEGRAM_WEBHOOK_SECRET
 	routes.RegisterTelegramRoutes(api, db, tg)
 
+	// Par défaut le bot lit ses messages en long polling (pas besoin d'HTTPS public).
+	// TELEGRAM_UPDATES_MODE=webhook pour garder uniquement le webhook ci-dessus.
+	pollCtx, stopPolling := context.WithCancel(context.Background())
+	defer stopPolling()
+	if tg != nil && getEnv("TELEGRAM_UPDATES_MODE", "polling") != "webhook" {
+		go routes.StartTelegramPolling(pollCtx, db, tg)
+	}
+
 	// API Key middleware — protège toutes les routes /api/v1
 	appKey := getEnv("API_KEY_APP", "")
 	devKey := getEnv("API_KEY_DEV", "")
@@ -122,6 +131,7 @@ func main() {
 	go func() {
 		<-shutdown
 		log.Println("Arrêt demandé — fermeture des files d'envoi")
+		stopPolling()
 		if err := app.Shutdown(); err != nil {
 			log.Printf("arrêt HTTP: %v", err)
 		}

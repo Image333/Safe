@@ -23,9 +23,6 @@ class ContactsScreen extends StatefulWidget {
 class _ContactsScreenState extends State<ContactsScreen> {
   final TrustedContactsService _contactsService = TrustedContactsService();
   final List<TrustedContact> _contacts = [];
-  final _nameController = TextEditingController();
-  final _phoneController = TextEditingController();
-  final _emailController = TextEditingController();
 
   bool _loading = true;
   bool _showImportButton = true;
@@ -36,14 +33,6 @@ class _ContactsScreenState extends State<ContactsScreen> {
     super.initState();
     _loadContacts();
     _checkExistingDeviceContacts();
-  }
-
-  @override
-  void dispose() {
-    _nameController.dispose();
-    _phoneController.dispose();
-    _emailController.dispose();
-    super.dispose();
   }
 
   Future<void> _loadContacts() async {
@@ -72,14 +61,20 @@ class _ContactsScreenState extends State<ContactsScreen> {
     });
   }
 
-  Future<void> _addContact({String? name, String? phone, String? email}) async {
-    final contactName = (name ?? _nameController.text).trim();
-    final contactPhone = (phone ?? _phoneController.text).trim();
-    final contactEmail = (email ?? _emailController.text).trim();
-    if (contactName.isEmpty || contactPhone.isEmpty) return;
+  /// Ajoute un contact saisi à la main. Retourne un message d'erreur, ou null si OK.
+  Future<String?> _addContact({
+    required String name,
+    required String phone,
+    String? email,
+  }) async {
+    final contactName = name.trim();
+    final contactPhone = phone.trim();
+    final contactEmail = (email ?? '').trim();
+    if (contactName.isEmpty) return 'Indiquez le nom du contact.';
 
     final normalized = DeviceContactsService.normalizePhone(contactPhone);
-    if (_addedPhones.contains(normalized)) return;
+    if (normalized.length < 6) return 'Numéro de téléphone invalide.';
+    if (_addedPhones.contains(normalized)) return 'Ce numéro est déjà dans vos contacts.';
 
     try {
       final created = await _contactsService.add(
@@ -87,17 +82,11 @@ class _ContactsScreenState extends State<ContactsScreen> {
         phone: contactPhone,
         email: contactEmail.isEmpty ? null : contactEmail,
       );
-      if (!mounted) return;
-      setState(() {
-        _contacts.add(created);
-        _nameController.clear();
-        _phoneController.clear();
-        _emailController.clear();
-      });
+      if (!mounted) return null;
+      setState(() => _contacts.add(created));
+      return null;
     } catch (e) {
-      if (!mounted) return;
-      final msg = e is ApiException ? e.message : 'Impossible d\'ajouter le contact';
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+      return e is ApiException ? e.message : 'Impossible d\'ajouter le contact.';
     }
   }
 
@@ -227,45 +216,7 @@ class _ContactsScreenState extends State<ContactsScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => Padding(
-        padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
-        child: Container(
-          padding: const EdgeInsets.all(24),
-          decoration: const BoxDecoration(
-            color: AppColors.white,
-            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-          ),
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('Ajouter un contact', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: AppColors.navy)),
-            const SizedBox(height: 20),
-            _InputField(controller: _nameController, label: 'Prénom et nom', icon: Icons.person_outline),
-            const SizedBox(height: 14),
-            _InputField(
-              controller: _phoneController,
-              label: 'Numéro de téléphone',
-              icon: Icons.phone_outlined,
-              keyboardType: TextInputType.phone,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-            ),
-            const SizedBox(height: 14),
-            _InputField(
-              controller: _emailController,
-              label: 'Email (optionnel)',
-              icon: Icons.email_outlined,
-              keyboardType: TextInputType.emailAddress,
-            ),
-            const SizedBox(height: 24),
-            ElevatedButton(
-              onPressed: () async {
-                await _addContact();
-                if (mounted) Navigator.of(context).pop();
-              },
-              child: const Text('Ajouter'),
-            ),
-            const SizedBox(height: 8),
-          ]),
-        ),
-      ),
+      builder: (_) => _AddContactSheet(onSubmit: _addContact),
     );
   }
 
@@ -507,12 +458,131 @@ class _ContactTile extends StatelessWidget {
   }
 }
 
+typedef _AddContactCallback = Future<String?> Function({
+  required String name,
+  required String phone,
+  String? email,
+});
+
+class _AddContactSheet extends StatefulWidget {
+  final _AddContactCallback onSubmit;
+
+  const _AddContactSheet({required this.onSubmit});
+
+  @override
+  State<_AddContactSheet> createState() => _AddContactSheetState();
+}
+
+class _AddContactSheetState extends State<_AddContactSheet> {
+  final _nameController = TextEditingController();
+  final _phoneController = TextEditingController();
+  final _emailController = TextEditingController();
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _phoneController.dispose();
+    _emailController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    final error = await widget.onSubmit(
+      name: _nameController.text,
+      phone: _phoneController.text,
+      email: _emailController.text,
+    );
+    if (!mounted) return;
+    if (error == null) {
+      Navigator.of(context).pop();
+      return;
+    }
+    setState(() {
+      _saving = false;
+      _error = error;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // viewInsets du sheet lui-même : le formulaire remonte au-dessus du clavier
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: GestureDetector(
+        onTap: () => FocusScope.of(context).unfocus(),
+        child: Container(
+          decoration: const BoxDecoration(
+            color: AppColors.white,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Ajouter un contact', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: AppColors.navy)),
+              const SizedBox(height: 20),
+              _InputField(
+                controller: _nameController,
+                label: 'Prénom et nom',
+                icon: Icons.person_outline,
+                textInputAction: TextInputAction.next,
+              ),
+              const SizedBox(height: 14),
+              _InputField(
+                controller: _phoneController,
+                label: 'Numéro de téléphone',
+                icon: Icons.phone_outlined,
+                keyboardType: TextInputType.phone,
+                textInputAction: TextInputAction.next,
+                inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9+ .\-()]'))],
+              ),
+              const SizedBox(height: 14),
+              _InputField(
+                controller: _emailController,
+                label: 'Email (optionnel)',
+                icon: Icons.email_outlined,
+                keyboardType: TextInputType.emailAddress,
+                textInputAction: TextInputAction.done,
+                onSubmitted: (_) => _submit(),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 14),
+                Text(_error!, style: const TextStyle(fontSize: 13, color: AppColors.red)),
+              ],
+              const SizedBox(height: 24),
+              ElevatedButton(
+                onPressed: _saving ? null : _submit,
+                child: _saving
+                    ? const SizedBox(
+                        height: 20,
+                        width: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.white),
+                      )
+                    : const Text('Ajouter'),
+              ),
+              const SizedBox(height: 8),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _InputField extends StatelessWidget {
   final TextEditingController controller;
   final String label;
   final IconData icon;
   final TextInputType keyboardType;
   final List<TextInputFormatter> inputFormatters;
+  final TextInputAction? textInputAction;
+  final ValueChanged<String>? onSubmitted;
 
   const _InputField({
     required this.controller,
@@ -520,6 +590,8 @@ class _InputField extends StatelessWidget {
     required this.icon,
     this.keyboardType = TextInputType.text,
     this.inputFormatters = const [],
+    this.textInputAction,
+    this.onSubmitted,
   });
 
   @override
@@ -528,6 +600,8 @@ class _InputField extends StatelessWidget {
       controller: controller,
       keyboardType: keyboardType,
       inputFormatters: inputFormatters,
+      textInputAction: textInputAction,
+      onSubmitted: onSubmitted,
       decoration: InputDecoration(
         labelText: label,
         prefixIcon: Icon(icon, color: AppColors.navy),

@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 class _FakeApi extends ApiService {
   final List<TrustedContact> remote = [];
   int createCalls = 0;
+  ApiException? createError;
 
   @override
   Future<List<TrustedContact>> listContacts({required String token}) async {
@@ -24,6 +25,7 @@ class _FakeApi extends ApiService {
     String? email,
   }) async {
     createCalls++;
+    if (createError != null) throw createError!;
     final created = TrustedContact(
       contactId: remote.length + 1,
       name: contactName,
@@ -82,5 +84,24 @@ void main() {
 
     expect(api.createCalls, 0);
     expect(loaded.map((c) => c.name), ['Bob']);
+  });
+
+  test('add garde le contact en local si la session a expiré (401)', () async {
+    api.createError = ApiException('Token invalide ou expiré', 401);
+
+    final created = await service.add(name: 'Chloé', phone: '+33 6 00 00 00 03');
+
+    expect(created.contactId, isNull);
+    expect((await storage.load()).map((c) => c.name), ['Chloé']);
+    expect(await AuthStorage().hasToken(), isFalse);
+  });
+
+  test('add remonte les erreurs de validation de l\'API', () async {
+    api.createError = ApiException('contact_name et phone_number requis', 400);
+
+    expect(
+      () => service.add(name: 'Dan', phone: '0600000004'),
+      throwsA(isA<ApiException>()),
+    );
   });
 }

@@ -4,6 +4,7 @@
 
 Key points :
 
+- [Receiving updates: polling (default) or webhook](#receiving-updates)
 - [Webhook](#webhook)
 - [setWebhook (ops)](#setwebhook-ops)
 - [Environment](#environment)
@@ -14,7 +15,22 @@ Architecture : [architecture_telegram_alerts.md](../../architecture_telegram_ale
 
 ---
 
+# Receiving updates
+
+The bot's incoming messages (`/start <invite_token>`, shared phone number) are what link a contact to Telegram. Two modes, selected with `TELEGRAM_UPDATES_MODE`:
+
+| Mode | Value | Needs |
+|------|-------|-------|
+| **Long polling** (default) | `polling` or unset | Nothing public: the API calls `getUpdates` itself. Works behind plain HTTP / NodePort |
+| Webhook | `webhook` | A public **HTTPS** URL on port 443, 80, 88 or 8443 + `setWebhook` (see below) |
+
+In polling mode the API calls `deleteWebhook` on startup (pending updates are kept) and handles each update exactly like the webhook below. Telegram accepts **a single** `getUpdates` consumer per bot: run **one replica** (a temporary `409 Conflict` during a rolling update is retried automatically).
+
+---
+
 # Webhook
+
+> Only used when `TELEGRAM_UPDATES_MODE=webhook`.
 
 ## Endpoint
 
@@ -76,7 +92,8 @@ Useful `getWebhookInfo` fields:
 |----------|----------|-------------|
 | `TELEGRAM_BOT_TOKEN` | Yes (for sending) | @BotFather token |
 | `TELEGRAM_BOT_USERNAME` | Recommended | Username without `@` (deep-links) |
-| `TELEGRAM_WEBHOOK_SECRET` | **Yes** | Secret header Telegram sends on each update |
+| `TELEGRAM_UPDATES_MODE` | No | `polling` (default) or `webhook` |
+| `TELEGRAM_WEBHOOK_SECRET` | Webhook mode | Secret header Telegram sends on each update |
 | `TELEGRAM_AUDIO_ALLOWED_URLS` | Yes (for audio) | Comma-separated `blob_url` prefixes the API may download, e.g. `http://minio-service:9000/audio-bucket/`. Empty = clips not forwarded |
 
 See also `backend/api/.env.example`.

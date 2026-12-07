@@ -6,6 +6,8 @@ import 'package:permission_handler/permission_handler.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/services/app_camouflage_service.dart';
 import '../../../core/services/app_reset_service.dart';
+import '../../../core/services/auth_service.dart';
+import '../../settings/auth_bottom_sheet.dart';
 import '../../../core/services/trusted_contacts_service.dart';
 import '../../../core/services/voice_trigger_service.dart';
 import 'contacts_screen.dart';
@@ -33,9 +35,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   String _selectedTrigger = 'volume';
   bool _voiceTriggerArmed = false;
   int _voiceRecordingDurationSec = VoiceTriggerService.defaultRecordingDurationSec;
-  String _camouflageApp   = 'meteo';
   bool _isRefreshingVoice = false;
   int _contactsCount = 0;
+  final _authService = AuthService();
+  bool _isAuthenticated = false;
+  String? _accountEmail;
 
   // Configuration de la plage horaire
   bool _scheduleEnabled = false;
@@ -49,6 +53,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _loadCamouflageSettings();
     _loadVoiceTriggerSettings();
     _loadContactsCount();
+    _loadAccount();
+  }
+
+  Future<void> _loadAccount() async {
+    final loggedIn = await _authService.isAuthenticated();
+    final email = loggedIn ? await _authService.getCurrentUserEmail() : null;
+    if (!mounted) return;
+    setState(() {
+      _isAuthenticated = loggedIn;
+      _accountEmail = email;
+    });
   }
 
   Future<void> _loadContactsCount() async {
@@ -60,22 +75,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void dispose() {
     _keywordController.dispose();
+    _authService.dispose();
     super.dispose();
   }
 
   Future<void> _loadCamouflageSettings() async {
     final enabled = await _camouflageStorage.isCalculatorCamouflageEnabled();
     if (!mounted) return;
-    setState(() {
-      _camouflageEnabled = enabled;
-      if (enabled) _camouflageApp = 'calc';
-    });
+    setState(() => _camouflageEnabled = enabled);
   }
 
   Future<void> _onCamouflageChanged(bool enabled) async {
     setState(() => _camouflageEnabled = enabled);
     if (enabled) {
-      setState(() => _camouflageApp = 'calc');
       await _camouflageService.enableCalculatorCamouflage();
     } else {
       await _camouflageService.disableCalculatorCamouflage();
@@ -413,6 +425,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: ListView(
               padding: const EdgeInsets.all(16),
               children: [
+                _buildSection('Mon compte', [
+                  if (_isAuthenticated) ...[
+                    _buildInfoTile(
+                      icon: Icons.person_outline,
+                      title: 'Connecté',
+                      subtitle: _accountEmail ?? 'Compte Safe',
+                    ),
+                    _buildDangerTile(
+                      icon: Icons.logout,
+                      title: 'Se déconnecter',
+                      subtitle: 'Votre configuration reste sur le téléphone',
+                      onTap: () => _showLogoutConfirm(context),
+                    ),
+                  ] else
+                    _buildNavTile(
+                      icon: Icons.login,
+                      iconBg: AppColors.blueLight,
+                      iconColor: AppColors.navy,
+                      title: 'Se connecter',
+                      subtitle: 'Ou créer un compte pour alerter vos contacts',
+                      onTap: () async {
+                        await AuthBottomSheet.show(context);
+                        await _loadAccount();
+                      },
+                    ),
+                ]),
+
                 _buildSection('Protection', [
                   _buildSwitchTile(
                     icon: Icons.vibration,
@@ -445,11 +484,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     iconBg: AppColors.purpleL,
                     iconColor: const Color(0xFF7C3AED),
                     title: 'Mode camouflage',
-                    subtitle: 'L\'app se déguise en une autre application',
+                    subtitle: _camouflageEnabled
+                        ? 'Icône calculatrice sur l\'écran d\'accueil'
+                        : 'Icône Safe sur l\'écran d\'accueil',
                     value: _camouflageEnabled,
                     onChanged: _onCamouflageChanged,
                   ),
-                  if (_camouflageEnabled) _buildCamouflageSelector(),
                 ]),
 
                 _buildSection('Contacts de confiance', [
@@ -615,6 +655,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const Icon(Icons.chevron_right, color: AppColors.grayMid),
         ]),
       ),
+    );
+  }
+
+  // ── Info tile ─────────────────────────────────────────────────────────────
+  Widget _buildInfoTile({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      child: Row(children: [
+        Container(
+          width: 40, height: 40,
+          decoration: BoxDecoration(color: AppColors.blueLight, borderRadius: BorderRadius.circular(10)),
+          child: Icon(icon, color: AppColors.navy, size: 20),
+        ),
+        const SizedBox(width: 14),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(title, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: AppColors.gray)),
+          Text(subtitle, style: const TextStyle(fontSize: 13, color: AppColors.grayMid), overflow: TextOverflow.ellipsis),
+        ])),
+      ]),
     );
   }
 
@@ -1150,45 +1213,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return 'Actif $selectedDays de $startStr à $endStr';
   }
 
-  // ── Camouflage selector ───────────────────────────────────────────────────
-  Widget _buildCamouflageSelector() {
-    final options = [
-      (value: 'meteo', icon: Icons.wb_sunny_outlined, label: 'Météo'),
-      (value: 'calc',  icon: Icons.calculate_outlined, label: 'Calculatrice'),
-    ];
-    return Column(children: [
-      const Divider(height: 1, indent: 60, endIndent: 16, color: Color(0xFFE5E7EB)),
-      Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Text('Apparence du camouflage', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: AppColors.gray)),
-          const SizedBox(height: 12),
-          Row(children: options.map((o) {
-            final selected = _camouflageApp == o.value;
-            return Expanded(child: GestureDetector(
-              onTap: () => setState(() => _camouflageApp = o.value),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 200),
-                margin: EdgeInsets.only(right: o.value == 'meteo' ? 8 : 0),
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                decoration: BoxDecoration(
-                  color: selected ? const Color(0xFFF3E8FF) : AppColors.grayLight,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: selected ? const Color(0xFF7C3AED) : Colors.transparent, width: 2),
-                ),
-                child: Column(children: [
-                  Icon(o.icon, color: selected ? const Color(0xFF7C3AED) : AppColors.grayMid, size: 22),
-                  const SizedBox(height: 6),
-                  Text(o.label, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: selected ? const Color(0xFF7C3AED) : AppColors.grayMid)),
-                ]),
-              ),
-            ));
-          }).toList()),
-        ]),
-      ),
-    ]);
-  }
-
   // ── Dialog suppression ────────────────────────────────────────────────────
   void _showDeleteConfirm(BuildContext context) {
     showDialog(
@@ -1235,9 +1259,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: const Text('Annuler', style: TextStyle(color: AppColors.grayMid)),
           ),
           ElevatedButton(
-            onPressed: () {
-              // TODO: Implémenter la déconnexion réelle
+            onPressed: () async {
               Navigator.pop(context);
+              await _authService.logout();
+              await _loadAccount();
+              if (!context.mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  backgroundColor: AppColors.navy,
+                  behavior: SnackBarBehavior.floating,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  content: const Text('Déconnecté', style: TextStyle(color: AppColors.white)),
+                ),
+              );
             },
             child: const Text('Se déconnecter'),
           ),

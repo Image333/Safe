@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 /// Service de stockage sécurisé pour les données d'authentification
@@ -42,10 +44,32 @@ class AuthStorage {
     return await _storage.read(key: _emailKey);
   }
 
-  /// Vérifie si l'utilisateur est authentifié
+  /// Vérifie si l'utilisateur est authentifié avec un token encore valide
   Future<bool> hasToken() async {
     final token = await getToken();
-    return token != null && token.isNotEmpty;
+    if (token == null || token.isEmpty) return false;
+    if (_isExpired(token)) {
+      await clear();
+      return false;
+    }
+    return true;
+  }
+
+  /// Lit le champ `exp` du JWT (le backend le fait expirer après 24 h).
+  bool _isExpired(String token) {
+    try {
+      final parts = token.split('.');
+      if (parts.length != 3) return false;
+      final payload = jsonDecode(
+        utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))),
+      );
+      final exp = payload is Map ? payload['exp'] : null;
+      if (exp is! num) return false;
+      final expiry = DateTime.fromMillisecondsSinceEpoch(exp.toInt() * 1000);
+      return DateTime.now().isAfter(expiry);
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Supprime toutes les données d'authentification

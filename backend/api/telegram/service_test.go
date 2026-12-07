@@ -1,7 +1,9 @@
 package telegram
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -165,6 +167,43 @@ func TestSendAudioFile_Payload(t *testing.T) {
 	}
 	if string(content) != "AUDIO" {
 		t.Errorf("contenu inattendu: %q", content)
+	}
+}
+
+func TestGetUpdates_SendsOffsetAndReturnsUpdates(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/getUpdates") {
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		_, _ = io.WriteString(w, `{"ok":true,"result":[{"update_id":7},{"update_id":8}]}`)
+	}))
+	defer srv.Close()
+	s := &Service{token: "t", apiBase: srv.URL, httpClient: srv.Client()}
+
+	updates, err := s.GetUpdates(context.Background(), 7, 30)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(updates) != 2 {
+		t.Fatalf("expected 2 updates, got %d", len(updates))
+	}
+	if got["offset"] != float64(7) || got["timeout"] != float64(30) {
+		t.Errorf("unexpected payload: %v", got)
+	}
+}
+
+func TestGetUpdates_Conflict(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+		_, _ = io.WriteString(w, `{"ok":false,"error_code":409,"description":"Conflict: can't use getUpdates method while webhook is active"}`)
+	}))
+	defer srv.Close()
+	s := &Service{token: "t", apiBase: srv.URL, httpClient: srv.Client()}
+
+	if _, err := s.GetUpdates(context.Background(), 0, 30); !errors.Is(err, ErrPollingConflict) {
+		t.Errorf("expected ErrPollingConflict, got %v", err)
 	}
 }
 
