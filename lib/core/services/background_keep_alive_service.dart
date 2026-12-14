@@ -25,7 +25,10 @@ class BackgroundKeepAliveService {
     if (_isRunning) return;
     
     try {
-      _silentPlayer = AudioPlayer();
+      // La session audio (playAndRecord + mixWithOthers) est gérée côté natif :
+      // laisser just_audio l'activer provoque l'erreur '!pri' (561017449)
+      // car la reconnaissance vocale native a déjà la priorité.
+      _silentPlayer = AudioPlayer(handleAudioSessionActivation: false);
       
       // Créer une source audio silencieuse
       // On utilise un générateur de silence
@@ -45,6 +48,8 @@ class BackgroundKeepAliveService {
       debugPrint('🔇 BackgroundKeepAlive: Son silencieux démarré');
     } catch (e) {
       debugPrint('❌ BackgroundKeepAlive: Erreur démarrage: $e');
+      await _silentPlayer?.dispose();
+      _silentPlayer = null;
       _isRunning = false;
     }
   }
