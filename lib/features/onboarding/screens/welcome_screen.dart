@@ -37,6 +37,19 @@ class WelcomeScreen extends StatelessWidget {
                   fontSize: 18, color: AppColors.white.withOpacity(0.8), height: 1.5,
                 ),
               ),
+              const SizedBox(height: 36),
+              const _WelcomePoint(
+                icon: Icons.volume_down_outlined,
+                label: 'Déclenchement discret',
+              ),
+              const _WelcomePoint(
+                icon: Icons.mic_none_outlined,
+                label: 'Enregistrement d\'urgence',
+              ),
+              const _WelcomePoint(
+                icon: Icons.people_outline,
+                label: 'Alerte à vos contacts',
+              ),
               const Spacer(flex: 3),
               ElevatedButton(
                 style: ElevatedButton.styleFrom(
@@ -60,6 +73,42 @@ class WelcomeScreen extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _WelcomePoint extends StatelessWidget {
+  final IconData icon;
+  final String label;
+
+  const _WelcomePoint({required this.icon, required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Row(
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: AppColors.white.withOpacity(0.12),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(icon, size: 18, color: AppColors.white),
+          ),
+          const SizedBox(width: 12),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w500,
+              color: AppColors.white.withOpacity(0.92),
+            ),
+          ),
+        ],
       ),
     );
   }
