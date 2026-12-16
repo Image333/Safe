@@ -635,12 +635,18 @@ class _HomeScreenState extends State<HomeScreen>
         ? 'Appuyez pour activer la protection'
         : _voiceArmed
             ? (_voiceActive
-                ? '🎤 Écoute du mot-clé en cours'
-                : '⏸️ Mot-clé armé (suspendu hors plage horaire)')
+                ? 'Écoute du mot-clé en cours'
+                : 'Mot-clé armé, hors plage horaire')
             : 'Safe fonctionne en arrière-plan';
+    final IconData subtitleIcon = !isActive
+        ? Icons.touch_app_outlined
+        : _voiceArmed
+            ? (_voiceActive ? Icons.mic_none : Icons.schedule_outlined)
+            : Icons.shield_outlined;
     final String? readinessWarning = isActive && _readinessIssues.isNotEmpty
-        ? '⚠️ ${_readinessIssues.map((c) => c.label).join(', ')} : non autorisé'
+        ? '${_readinessIssues.map((c) => c.label).join(', ')} : non autorisé'
         : null;
+    final Color tone = isActive ? AppColors.green : AppColors.red;
     return AnimatedContainer(
       duration: const Duration(milliseconds: 400),
       margin: const EdgeInsets.fromLTRB(24, 16, 24, 0),
@@ -648,38 +654,49 @@ class _HomeScreenState extends State<HomeScreen>
       decoration: BoxDecoration(
         color: isActive ? AppColors.greenLight : AppColors.redLight,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: isActive ? AppColors.green.withOpacity(0.4) : AppColors.red.withOpacity(0.4),
-        ),
+        border: Border.all(color: tone.withOpacity(0.4)),
       ),
       child: Row(children: [
         Icon(
           isActive ? Icons.shield : Icons.shield_outlined,
-          color: isActive ? AppColors.green : AppColors.red,
+          color: tone,
           size: 20,
         ),
         const SizedBox(width: 10),
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(
             title,
-            style: TextStyle(
-              fontSize: 14, fontWeight: FontWeight.w700,
-              color: isActive ? AppColors.green : AppColors.red,
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: tone),
+          ),
+          const SizedBox(height: 2),
+          Row(children: [
+            Icon(subtitleIcon, size: 13, color: tone.withOpacity(0.85)),
+            const SizedBox(width: 4),
+            Expanded(
+              child: Text(
+                subtitle,
+                style: TextStyle(fontSize: 12, color: tone.withOpacity(0.8)),
+              ),
             ),
-          ),
-          Text(
-            subtitle,
-            style: TextStyle(fontSize: 12, color: (isActive ? AppColors.green : AppColors.red).withOpacity(0.8)),
-          ),
+          ]),
           if (readinessWarning != null)
             GestureDetector(
               onTap: () async {
                 final readiness = await _checkProtectionReadiness();
                 if (mounted && !readiness.allOk) await _showReadinessDialog(readiness);
               },
-              child: Text(
-                readinessWarning,
-                style: const TextStyle(fontSize: 12, color: AppColors.orange, fontWeight: FontWeight.w600),
+              child: Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Row(children: [
+                  const Icon(Icons.warning_amber_rounded, size: 14, color: AppColors.orange),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      readinessWarning,
+                      style: const TextStyle(fontSize: 12, color: AppColors.orange, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ]),
               ),
             ),
         ])),
