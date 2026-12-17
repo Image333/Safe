@@ -90,6 +90,7 @@ class _AudioHistoryScreenState extends State<AudioHistoryScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: const Text('Supprimer l\'enregistrement'),
         content: const Text(
           'Voulez-vous vraiment supprimer cet enregistrement ? Cette action est irréversible.',
@@ -147,6 +148,7 @@ class _AudioHistoryScreenState extends State<AudioHistoryScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: const Text('Tout supprimer'),
         content: Text(
           'Voulez-vous vraiment supprimer tous les ${_audioClips.length} enregistrements locaux ? Cette action est irréversible.',
@@ -249,13 +251,19 @@ class _AudioHistoryScreenState extends State<AudioHistoryScreen> {
             ),
             const SizedBox(height: 12),
             const Text(
-              'Appuyez 3 fois sur le bouton volume + pour déclencher un enregistrement d\'urgence de 15 secondes.',
+              'Appuyez 3 fois sur le bouton volume bas pour lancer un enregistrement d\'urgence de 15 secondes.',
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 14,
                 color: AppColors.grayMid,
                 height: 1.5,
               ),
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'Les clips restent sur cet appareil.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 13, color: AppColors.grayMid),
             ),
           ],
         ),
@@ -300,9 +308,12 @@ class _AudioClipCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
-        color: AppColors.white,
+        color: isPlaying ? AppColors.blueLight : AppColors.white,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.grayLight, width: 1),
+        border: Border.all(
+          color: isPlaying ? AppColors.blue.withOpacity(0.45) : AppColors.grayLight,
+          width: isPlaying ? 1.5 : 1,
+        ),
         boxShadow: [
           BoxShadow(
             color: AppColors.navy.withOpacity(0.05),
@@ -350,54 +361,34 @@ class _AudioClipCard extends StatelessWidget {
                           color: AppColors.navy,
                         ),
                       ),
-                      const SizedBox(height: 4),
-                      Row(
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 12,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          const Icon(
-                            Icons.timer_outlined,
-                            size: 16,
+                          _ClipMeta(
+                            icon: Icons.timer_outlined,
+                            label: clip.getFormattedDuration(),
                             color: AppColors.grayMid,
                           ),
-                          const SizedBox(width: 4),
-                          Text(
-                            clip.getFormattedDuration(),
-                            style: const TextStyle(
-                              fontSize: 14,
-                              color: AppColors.grayMid,
-                            ),
-                          ),
-                          const SizedBox(width: 16),
-                          const Icon(
-                            Icons.emergency,
-                            size: 16,
+                          const _ClipMeta(
+                            icon: Icons.emergency,
+                            label: 'Urgence',
                             color: AppColors.red,
                           ),
-                          const SizedBox(width: 4),
-                          const Text(
-                            'Urgence',
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: AppColors.red,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                          if (clip.isRemote) ...[
-                            const SizedBox(width: 12),
-                            const Icon(
-                              Icons.cloud_outlined,
-                              size: 16,
+                          if (isPlaying)
+                            const _ClipMeta(
+                              icon: Icons.graphic_eq,
+                              label: 'En lecture',
                               color: AppColors.blue,
                             ),
-                            const SizedBox(width: 4),
-                            const Text(
-                              'Cloud',
-                              style: TextStyle(
-                                fontSize: 14,
-                                color: AppColors.blue,
-                                fontWeight: FontWeight.w500,
-                              ),
+                          if (clip.isRemote)
+                            const _ClipMeta(
+                              icon: Icons.cloud_outlined,
+                              label: 'Cloud',
+                              color: AppColors.blue,
                             ),
-                          ],
                         ],
                       ),
                     ],
@@ -416,6 +407,33 @@ class _AudioClipCard extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _ClipMeta extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color color;
+
+  const _ClipMeta({
+    required this.icon,
+    required this.label,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 15, color: color),
+        const SizedBox(width: 4),
+        Text(
+          label,
+          style: TextStyle(fontSize: 13, color: color, fontWeight: FontWeight.w500),
+        ),
+      ],
     );
   }
 }
