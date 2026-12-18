@@ -405,8 +405,11 @@ func (s *Service) FetchAudio(audioURL string) (*AudioFile, error) {
 	return &AudioFile{Filename: filename, Data: data}, nil
 }
 
-// checkAudioURL accepts only http(s) URLs under one of the configured prefixes
-// (same scheme, same host:port, path inside the prefix).
+// checkAudioURL accepts http(s) URLs whose path is under one of the configured
+// prefixes. The client stores the public MinIO host (NodePort) as blob_url, but
+// the clip is fetched from the allow-listed in-cluster host instead: the host is
+// rewritten to the matched trusted source, so the download never leaves the
+// cluster and can never target an arbitrary host (SSRF).
 func (s *Service) checkAudioURL(raw string) (*url.URL, error) {
 	if len(s.audioSources) == 0 {
 		return nil, fmt.Errorf("aucune source audio autorisée (TELEGRAM_AUDIO_ALLOWED_URLS)")
@@ -422,10 +425,10 @@ func (s *Service) checkAudioURL(raw string) (*url.URL, error) {
 		return nil, fmt.Errorf("url audio refusée")
 	}
 	for _, src := range s.audioSources {
-		if u.Scheme == src.Scheme &&
-			strings.EqualFold(u.Host, src.Host) &&
-			strings.HasPrefix(u.Path, src.Path) {
-			return u, nil
+		if u.Scheme == src.Scheme && strings.HasPrefix(u.Path, src.Path) {
+			// Keep the bucket path, swap the public host for the in-cluster one
+			// so the download stays inside the cluster.
+			return &url.URL{Scheme: src.Scheme, Host: src.Host, Path: u.Path}, nil
 		}
 	}
 	return nil, fmt.Errorf("url audio hors des sources autorisées")

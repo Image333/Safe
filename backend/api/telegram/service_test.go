@@ -53,6 +53,24 @@ func TestCheckAudioURL(t *testing.T) {
 	}
 }
 
+// TestCheckAudioURL_RewritesPublicHostToInternal: the mobile client stores the
+// public MinIO host (NodePort) as blob_url. checkAudioURL must accept it (its
+// path is under the allow-listed bucket) but rewrite the host to the in-cluster
+// one, so the notifieur downloads the clip from inside the cluster.
+func TestCheckAudioURL_RewritesPublicHostToInternal(t *testing.T) {
+	s := newTestService("http://minio-service:9000/audio-bucket/")
+	got, err := s.checkAudioURL("http://82.65.130.61:30900/audio-bucket/20/alert_1797582338733.m4a")
+	if err != nil {
+		t.Fatalf("blob_url externe du bucket attendu accepté, erreur: %v", err)
+	}
+	if got.Scheme != "http" || got.Host != "minio-service:9000" {
+		t.Errorf("réécriture vers http://minio-service:9000 attendue, obtenu %q", got.Scheme+"://"+got.Host)
+	}
+	if got.Path != "/audio-bucket/20/alert_1797582338733.m4a" {
+		t.Errorf("chemin du clip inchangé attendu, obtenu %q", got.Path)
+	}
+}
+
 func TestCheckAudioURL_NoSourceConfigured(t *testing.T) {
 	s := newTestService("")
 	if _, err := s.checkAudioURL("http://minio-service:9000/audio-bucket/clip.m4a"); err == nil {
