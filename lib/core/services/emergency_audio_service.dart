@@ -26,13 +26,19 @@ class EmergencyAudioService {
 
     final path = await _buildOutputPath();
 
+    // La session audio est déjà activée en .playAndRecord par le détecteur
+    // volume natif (keep-alive). Laisser le plugin la reconfigurer échoue
+    // écran verrouillé (setCategory sur session active → OSStatus 560557684) :
+    // on désactive sa gestion de session, il se contente d'y ajouter le tap.
+    await _recorder.ios?.manageAudioSession(false);
+
     await _recorder.start(
       const RecordConfig(
         encoder: AudioEncoder.aacLc,
         bitRate: 128000,
         sampleRate: 44100,
-        // Mêmes options que le détecteur volume natif : la session n'est pas
-        // reconfigurée et l'app reste active en arrière-plan.
+        // Options alignées sur le détecteur natif (documentaires : la session
+        // n'est pas reconfigurée tant que manageAudioSession=false).
         iosConfig: IosRecordConfig(
           categoryOptions: [
             IosAudioCategoryOption.mixWithOthers,
