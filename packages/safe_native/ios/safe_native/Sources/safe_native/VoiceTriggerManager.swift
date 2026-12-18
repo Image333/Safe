@@ -14,12 +14,34 @@ final class VoiceTriggerManager: NSObject {
     // MARK: - State
     private(set) var isListening = false
     private(set) var isRecording = false
+    
+    /// Erreurs de reconnaissance consécutives sans résultat réussi : plafond
+    /// anti-boucle-serrée quand le redémarrage échoue en chaîne.
+    private var consecutiveRecognitionFailures = 0
+    
+    /// Incrémenté à chaque nouvelle tâche de reconnaissance : les callbacks
+    /// des tâches périmées (annulées / endAudio par un redémarrage volontaire)
+    /// arrivent avec kLSR 301 ou kAFAssistant 1110 et ne sont pas des pannes.
+    /// Les ignorer évite la tempête de relances qui crée des fenêtres
+    /// aveugles où le mot-clé est perdu.
+    private var recognitionGeneration = 0
 
     /// `true` uniquement quand le moteur capte réellement le micro
     /// (moteur audio en marche ou tâche de reconnaissance active). Diffère de
     /// `isListening` qui reste vrai même lorsque l'écoute est suspendue hors plage.
     var isActivelyRecognizing: Bool {
-        return (audioEngine?.isRunning ?? false) || recognitionTask != nil
+        guard isListening, !isRecording else { return false }
+        guard let task = recognitionTask else { return false }
+        return audioEngine?.isRunning == true && task.state == .running
+    }
+    
+    /// Vrai quand la reconnaissance est attendue (armed, dans la plage,
+    /// pas en enregistrement d'urgence) mais morte : le timer de
+    /// maintenance la relance. Couvre le cas "tâche ou moteur tué par iOS
+    /// au passage arrière-plan" sans erreur ni notification.
+    private var needsRecognitionRestart: Bool {
+        guard isListening, !isRecording else { return false }
+        return !isActivelyRecognizing
     }
     
     // MARK: - Audio Components
@@ -40,6 +62,61 @@ final class VoiceTriggerManager: NSObject {
     var onRecordingStarted: (() -> Void)?
     var onRecordingFinished: ((URL) -> Void)?
     var onError: ((Error) -> Void)?
+    
+    // MARK: - Logging
+    
+    /// NSLog plutôt que print : visible dans syslog/os_log même en release,
+    /// sans quoi le diagnostic à distance (écran verrouillé) est aveugle.
+    private func vlog(_ message: String) {
+        NSLog("[VoiceTrigger] %@", message)
+        appendDebugLog(message)
+    }
+    
+    // MARK: - Debug file
+    
+    /// Le syslog relay iOS ne transporte pas les logs des processus tierces
+    /// (vérifié sur device : zéro ligne app dans deux captures complètes).
+    /// Ce fichier dans le container est le seul canal de diagnostic
+    /// lisible à distance (`pymobiledevice3 apps pull`).
+    private static let debugLogURL: URL = {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        return docs.appendingPathComponent("vt_debug.log")
+    }()
+    
+    private var debugLogWrites = 0
+    
+    private func appendDebugLog(_ message: String) {
+        let stamp = Self.debugTimestamp()
+        let line = "[\(stamp)] [Native] \(message)\n"
+        guard let data = line.data(using: .utf8) else { return }
+        let url = Self.debugLogURL
+        if !FileManager.default.fileExists(atPath: url.path) {
+            _ = try? data.write(to: url)
+        } else if let handle = try? FileHandle(forWritingTo: url) {
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: data)
+        }
+        debugLogWrites += 1
+        if debugLogWrites % 50 == 0 {
+            trimDebugLog()
+        }
+    }
+    
+    private static func debugTimestamp() -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
+        return f.string(from: Date())
+    }
+    
+    private func trimDebugLog() {
+        guard let content = try? String(contentsOf: Self.debugLogURL, encoding: .utf8) else { return }
+        let lines = content.components(separatedBy: "\n")
+        guard lines.count > 2000 else { return }
+        let trimmed = lines.suffix(2000).joined(separator: "\n")
+        _ = try? trimmed.data(using: .utf8)?.write(to: Self.debugLogURL, options: .atomic)
+    }
     
     private override init() {
         super.init()
@@ -79,14 +156,14 @@ final class VoiceTriggerManager: NSObject {
     
     func startListening() throws {
         guard !isListening else {
-            print("🔍 VoiceTrigger: Déjà en écoute, ignoré")
+            vlog("🔍 VoiceTrigger: Déjà en écoute, ignoré")
             return
         }
         guard !keyword.isEmpty else {
-            print("❌ VoiceTrigger: Pas de mot-clé configuré!")
+            vlog("❌ VoiceTrigger: Pas de mot-clé configuré!")
             throw VoiceTriggerError.noKeyword
         }
-        print("🔍 VoiceTrigger: startListening() - keyword='\(keyword)', duration=\(recordingDurationSec)s")
+        vlog("🔍 VoiceTrigger: startListening() - keyword='\(keyword)', duration=\(recordingDurationSec)s")
         
         // Vérifier les permissions
         try checkPermissions()
@@ -96,18 +173,18 @@ final class VoiceTriggerManager: NSObject {
         
         // Démarrer l'écoute si dans la plage horaire
         let within = isWithinSchedule()
-        print("🔍 VoiceTrigger: isWithinSchedule=\(within) au démarrage")
+        vlog("🔍 VoiceTrigger: isWithinSchedule=\(within) au démarrage")
         if within {
             try startSpeechRecognition()
         } else {
-            print("⏸️ VoiceTrigger: hors plage horaire au démarrage, écoute suspendue")
+            vlog("⏸️ VoiceTrigger: hors plage horaire au démarrage, écoute suspendue")
         }
         
         // Démarrer le timer de vérification de plage horaire
         startScheduleCheckTimer()
         
         isListening = true
-        print("🎤 VoiceTrigger: Écoute démarrée pour '\(keyword)'")
+        vlog("🎤 VoiceTrigger: Écoute démarrée pour '\(keyword)'")
     }
     
     func stopListening() {
@@ -118,14 +195,15 @@ final class VoiceTriggerManager: NSObject {
         stopRecording()
         
         isListening = false
-        print("🎤 VoiceTrigger: Écoute arrêtée")
+        vlog("🎤 VoiceTrigger: Écoute arrêtée")
     }
     
     // MARK: - Schedule Management
     
     private func startScheduleCheckTimer() {
-        // Vérifier toutes les minutes si on est dans la plage horaire
-        scheduleCheckTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+        // Health-check + plage horaire : 20 s plutôt que 60 s pour réveiller
+        // l'écoute au plus vite après un passage arrière-plan.
+        scheduleCheckTimer = Timer.scheduledTimer(withTimeInterval: 20, repeats: true) { [weak self] _ in
             self?.checkScheduleAndUpdateListening()
         }
     }
@@ -137,20 +215,21 @@ final class VoiceTriggerManager: NSObject {
     
     private func checkScheduleAndUpdateListening() {
         let shouldBeActive = isWithinSchedule()
-        let isCurrentlyRecognizing = recognitionTask != nil
+        vlog("🔍 VoiceTrigger: tick schedule=\(shouldBeActive) active=\(isActivelyRecognizing) listening=\(isListening) engine=\(audioEngine?.isRunning ?? false) task=\(String(describing: recognitionTask?.state)) recording=\(isRecording)")
         
-        if shouldBeActive && !isCurrentlyRecognizing {
-            // Démarrer l'écoute
+        if shouldBeActive && needsRecognitionRestart {
+            // Écoute attendue mais morte (moteur ou tâche tués, p.ex. au
+            // passage arrière-plan) : repartir de zéro.
+            vlog("🔍 VoiceTrigger: Écoute morte - relance par le timer de maintenance")
             do {
                 try startSpeechRecognition()
-                print("🎤 VoiceTrigger: Entrée dans la plage horaire - écoute activée")
             } catch {
-                print("⚠️ VoiceTrigger: Erreur démarrage écoute: \(error)")
+                vlog("⚠️ VoiceTrigger: Erreur démarrage écoute: \(error)")
             }
-        } else if !shouldBeActive && isCurrentlyRecognizing {
+        } else if !shouldBeActive && isActivelyRecognizing {
             // Arrêter l'écoute (hors plage horaire)
             stopSpeechRecognition()
-            print("🎤 VoiceTrigger: Hors plage horaire - écoute suspendue")
+            vlog("🎤 VoiceTrigger: Hors plage horaire - écoute suspendue")
         }
     }
     
@@ -167,7 +246,7 @@ final class VoiceTriggerManager: NSObject {
         
         // Vérifier si le jour est dans la liste
         guard schedule.days.contains(weekday) else {
-            print("🔍 Schedule: jour \(weekday) absent de \(schedule.days) → hors plage")
+            vlog("🔍 Schedule: jour \(weekday) absent de \(schedule.days) → hors plage")
             return false
         }
         
@@ -178,8 +257,6 @@ final class VoiceTriggerManager: NSObject {
         
         let startMinutes = schedule.startHour * 60 + schedule.startMinute
         let endMinutes = schedule.endHour * 60 + schedule.endMinute
-        print("🔍 Schedule: now=\(hour):\(minute) (\(currentMinutes)min) plage=\(schedule.startHour):\(schedule.startMinute)-\(schedule.endHour):\(schedule.endMinute)")
-        
         // Gérer le cas où la plage traverse minuit
         if startMinutes > endMinutes {
             return currentMinutes >= startMinutes || currentMinutes <= endMinutes
@@ -208,12 +285,15 @@ final class VoiceTriggerManager: NSObject {
     
     private func configureAudioSession() throws {
         let session = AVAudioSession.sharedInstance()
-        print("🔍 VoiceTrigger: configureAudioSession() - category actuelle: \(session.category.rawValue), mode: \(session.mode.rawValue)")
+        vlog("🔍 VoiceTrigger: configureAudioSession() - category actuelle: \(session.category.rawValue), mode: \(session.mode.rawValue)")
         
+        // Aligné sur la session du VolumeButtonDetector : deux setCategory
+        // avec des options différentes sur une session partagée active font
+        // échouer iOS en arrière-plan.
         try session.setCategory(
             .playAndRecord,
             mode: .default,
-            options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers]
+            options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP]
         )
         
         try session.setActive(true, options: .notifyOthersOnDeactivation)
@@ -222,9 +302,13 @@ final class VoiceTriggerManager: NSObject {
     // MARK: - Speech Recognition
     
     private func startSpeechRecognition() throws {
-        print("🔍 VoiceTrigger: startSpeechRecognition() - recognizer=\(speechRecognizer != nil), available=\(speechRecognizer?.isAvailable ?? false)")
+        // Nettoie toute instance précédente : sans ceci, un redémarrage
+        // laisse l'ancien moteur tourner avec son tap (double alimentation
+        // de la requête).
+        stopSpeechRecognition()
+        vlog("🔍 VoiceTrigger: startSpeechRecognition() - recognizer=\(speechRecognizer != nil), available=\(speechRecognizer?.isAvailable ?? false)")
         guard let speechRecognizer = speechRecognizer, speechRecognizer.isAvailable else {
-            print("❌ VoiceTrigger: SFSpeechRecognizer non disponible!")
+            vlog("❌ VoiceTrigger: SFSpeechRecognizer non disponible!")
             throw VoiceTriggerError.speechRecognizerUnavailable
         }
         
@@ -245,7 +329,11 @@ final class VoiceTriggerManager: NSObject {
         }
         
         recognitionRequest.shouldReportPartialResults = true
-        recognitionRequest.requiresOnDeviceRecognition = false // Pour de meilleurs résultats
+        // On-device : la reconnaissance serveur est refusée en arrière-plan
+        // (tâche tuée ~100 ms après démarrage, kAFAssistantErrorDomain 1110,
+        // tracé dans vt_debug.log le 2026-12-18 écran verrouillé). Le moteur
+        // on-device tourne avec la session audio active, sans session serveur.
+        recognitionRequest.requiresOnDeviceRecognition = true
         
         // Configurer le nœud d'entrée audio
         let inputNode = audioEngine.inputNode
@@ -260,8 +348,10 @@ final class VoiceTriggerManager: NSObject {
         try audioEngine.start()
         
         // Démarrer la reconnaissance
+        recognitionGeneration += 1
+        let generation = recognitionGeneration
         recognitionTask = speechRecognizer.recognitionTask(with: recognitionRequest) { [weak self] result, error in
-            self?.handleRecognitionResult(result: result, error: error)
+            self?.handleRecognitionResult(result: result, error: error, generation: generation)
         }
     }
     
@@ -277,35 +367,46 @@ final class VoiceTriggerManager: NSObject {
         recognitionTask = nil
     }
     
-    private func handleRecognitionResult(result: SFSpeechRecognitionResult?, error: Error?) {
+    private func handleRecognitionResult(result: SFSpeechRecognitionResult?, error: Error?, generation: Int) {
+        // Tâche périmée (remplacée par un redémarrage volontaire) : ses erreurs
+        // de fin ne sont pas des pannes, sinon tempête de relances.
+        guard generation == recognitionGeneration else { return }
         if let error = error {
             let nsError = error as NSError
-            print("⚠️ VoiceTrigger: Erreur reconnaissance - domain=\(nsError.domain) code=\(nsError.code) desc=\(nsError.localizedDescription)")
-            // Si c'est une erreur de timeout ou d'arrêt normal, redémarrer
-            if nsError.domain == "kAFAssistantErrorDomain" {
-                // Redémarrer l'écoute après une courte pause
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-                    guard let self = self, self.isListening, self.isWithinSchedule() else { return }
+            consecutiveRecognitionFailures += 1
+            vlog("⚠️ VoiceTrigger: Erreur reconnaissance - domain=\(nsError.domain) code=\(nsError.code) desc=\(nsError.localizedDescription) essai=\(consecutiveRecognitionFailures)")
+            // Toute erreur de tâche (silence, timeout, coupure système) est
+            // récupérable par un redémarrage, pas seulement kAFAssistant :
+            // avant, les autres domains tuaient l'écoute définitivement.
+            guard consecutiveRecognitionFailures <= 5 else {
+                vlog("⚠️ VoiceTrigger: Plafond d'erreurs atteint - relance laissée au timer de maintenance")
+                onError?(error)
+                return
+            }
+            if isListening && isWithinSchedule() && !isRecording {
+                let delay = min(2.0, 0.5 * Double(consecutiveRecognitionFailures))
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                    guard let self = self, self.isListening, self.isWithinSchedule(), !self.isRecording else { return }
                     try? self.startSpeechRecognition()
                 }
-            } else {
-                print("⚠️ VoiceTrigger: Erreur reconnaissance: \(error)")
-                onError?(error)
             }
             return
         }
         
         guard let result = result else { return }
+        consecutiveRecognitionFailures = 0
         
         let transcription = result.bestTranscription.formattedString.lowercased()
-        print("🎤 Transcription: '\(transcription)' | Mot-clé recherché: '\(keyword)' | isFinal: \(result.isFinal)")
+        if !transcription.isEmpty || result.isFinal {
+            vlog("🎤 Transcription: '\(transcription)' | Mot-clé recherché: '\(keyword)' | isFinal: \(result.isFinal)")
+        }
         
         // Vérifier si le mot-clé est détecté (comparaison flexible)
         let keywordLower = keyword.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         let transcriptionLower = transcription.lowercased()
         
         if transcriptionLower.contains(keywordLower) {
-            print("🚨 VoiceTrigger: Mot-clé '\(keyword)' DÉTECTÉ dans '\(transcription)'!")
+            vlog("🚨 VoiceTrigger: Mot-clé '\(keyword)' DÉTECTÉ dans '\(transcription)'!")
             triggerRecording()
         }
         
@@ -321,9 +422,9 @@ final class VoiceTriggerManager: NSObject {
     // MARK: - Recording
     
     private func triggerRecording() {
-        print("🔍 VoiceTrigger: triggerRecording() appelé - isRecording=\(isRecording)")
+        vlog("🔍 VoiceTrigger: triggerRecording() appelé - isRecording=\(isRecording)")
         guard !isRecording else {
-            print("⚠️ VoiceTrigger: Déjà en enregistrement, ignoré")
+            vlog("⚠️ VoiceTrigger: Déjà en enregistrement, ignoré")
             return
         }
         
@@ -335,7 +436,7 @@ final class VoiceTriggerManager: NSObject {
         do {
             try startRecording()
         } catch {
-            print("⚠️ VoiceTrigger: Erreur démarrage enregistrement: \(error)")
+            vlog("⚠️ VoiceTrigger: Erreur démarrage enregistrement: \(error)")
             onError?(error)
             // Reprendre l'écoute
             if isListening && isWithinSchedule() {
@@ -362,7 +463,7 @@ final class VoiceTriggerManager: NSObject {
         isRecording = true
         onRecordingStarted?()
         
-        print("🔴 VoiceTrigger: Enregistrement démarré (\(recordingDurationSec)s)")
+        vlog("🔴 VoiceTrigger: Enregistrement démarré (\(recordingDurationSec)s)")
         
         // Timer pour arrêter l'enregistrement
         recordingTimer = Timer.scheduledTimer(withTimeInterval: TimeInterval(recordingDurationSec), repeats: false) { [weak self] _ in
@@ -381,7 +482,7 @@ final class VoiceTriggerManager: NSObject {
         audioRecorder = nil
         isRecording = false
         
-        print("⬛ VoiceTrigger: Enregistrement terminé")
+        vlog("⬛ VoiceTrigger: Enregistrement terminé")
         onRecordingFinished?(url)
         
         // Reprendre l'écoute si toujours actif
@@ -403,11 +504,11 @@ final class VoiceTriggerManager: NSObject {
         
         switch type {
         case .began:
-            print("🎤 VoiceTrigger: Interruption audio - pause")
+            vlog("🎤 VoiceTrigger: Interruption audio - pause")
             stopSpeechRecognition()
             
         case .ended:
-            print("🎤 VoiceTrigger: Fin interruption audio")
+            vlog("🎤 VoiceTrigger: Fin interruption audio")
             if let optionsValue = userInfo[AVAudioSessionInterruptionOptionKey] as? UInt {
                 let options = AVAudioSession.InterruptionOptions(rawValue: optionsValue)
                 if options.contains(.shouldResume) && isListening && isWithinSchedule() {
@@ -450,13 +551,13 @@ final class VoiceTriggerManager: NSObject {
 extension VoiceTriggerManager: AVAudioRecorderDelegate {
     func audioRecorderDidFinishRecording(_ recorder: AVAudioRecorder, successfully flag: Bool) {
         if !flag {
-            print("⚠️ VoiceTrigger: Enregistrement échoué")
+            vlog("⚠️ VoiceTrigger: Enregistrement échoué")
         }
     }
     
     func audioRecorderEncodeErrorDidOccur(_ recorder: AVAudioRecorder, error: Error?) {
         if let error = error {
-            print("⚠️ VoiceTrigger: Erreur encodage: \(error)")
+            vlog("⚠️ VoiceTrigger: Erreur encodage: \(error)")
             onError?(error)
         }
     }

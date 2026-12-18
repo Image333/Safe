@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import 'core/router/app_router.dart';
 import 'core/services/app_camouflage_service.dart';
+import 'core/services/debug_log_service.dart';
 import 'core/services/voice_trigger_service.dart';
 import 'core/storage/secret_pin_storage.dart';
 import 'core/theme/app_theme.dart';
@@ -85,10 +86,12 @@ class _SafeAppState extends State<SafeApp> with WidgetsBindingObserver {
       case AppLifecycleState.paused:
         // App en arrière-plan - l'écoute continue via le code natif iOS
         debugPrint('📱 App en arrière-plan');
+        DebugLog.write('lifecycle: paused (background)');
         break;
       case AppLifecycleState.resumed:
         // App revenue au premier plan - resynchroniser si nécessaire
         debugPrint('📱 App revenue au premier plan');
+        DebugLog.write('lifecycle: resumed (foreground)');
         _resyncVoiceTrigger();
         break;
       case AppLifecycleState.inactive:

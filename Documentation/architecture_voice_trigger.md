@@ -17,7 +17,9 @@ Le moteur de sécurité permet d'armé un mode de surveillance qui :
 ## Contrainte principale
 
 Le système doit fonctionner dans des conditions d'usage mobile réelles :
-- audio en arrière-plan limité sur iOS,
+- audio en arrière-plan iOS : session partagée avec le keep-alive natif et
+  reconnaissance on-device (la reconnaissance serveur est refusée en
+  arrière-plan par iOS),
 - service foreground requis sur Android,
 - permissions micro / speech à vérifier,
 - dégradation acceptable si le moteur natif échoue.
@@ -190,10 +192,13 @@ Les rôles sont clairs :
 - sync avec MinIO et backend,
 - alerte Telegram liée à un contact,
 - historique local des clips,
-- persistance de l'état du moteur.
+- persistance de l'état du moteur,
+- détection du mot-clé écran verrouillé validée sur device (reconnaissance
+  on-device + timer de maintenance 20 s qui relance une écoute morte),
+- diagnostic embarqué dans `Documents/vt_debug.log` (récupérable via
+  `pymobiledevice3 apps pull`).
 
 ### Points encore à améliorer
-- background audio iOS plus fiable,
 - retry des uploads hors ligne,
 - meilleure gestion des faux positifs,
 - sécurisation plus forte des fichiers / retries.

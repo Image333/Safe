@@ -10,6 +10,7 @@ import '../storage/voice_trigger_storage.dart';
 import 'api_service.dart';
 import 'audio_history_service.dart';
 import 'audio_sync_service.dart';
+import 'debug_log_service.dart';
 import 'location_service.dart';
 import 'speech_recognition_service.dart';
 import 'background_keep_alive_service.dart';
@@ -304,6 +305,7 @@ class VoiceTriggerService {
     }
 
     await _storage.setArmed(true);
+    DebugLog.write('arm: keyword="$keyword" dur=${recordingDurationSec}s');
 
     // Démarrer le service de maintien en arrière-plan pour iOS (non-bloquant)
     if (Platform.isIOS) {
@@ -345,6 +347,7 @@ class VoiceTriggerService {
   Future<void> _startIosNativeListening(
       String keyword, int recordingDurationSec) async {
     debugPrint('🎤 iOS: Démarrage écoute native...');
+    DebugLog.write('ios native: invoke startListening');
 
     // Charger la configuration de plage horaire
     final scheduleEnabled = await _storage.isScheduleEnabled();
@@ -371,6 +374,7 @@ class VoiceTriggerService {
         const Duration(seconds: 3),
         onTimeout: () {
           debugPrint('⚠️ iOS: Timeout écoute native (3s), passage au fallback Flutter');
+          DebugLog.write('ios native: TIMEOUT 3s -> fallback speech_to_text');
           return 'timeout';
         },
       );
@@ -380,9 +384,11 @@ class VoiceTriggerService {
         await _startFlutterSpeechListening(keyword, recordingDurationSec);
       } else {
         debugPrint('🎤 iOS: Écoute native démarrée via VoiceTriggerManager');
+        DebugLog.write('ios native: started OK');
       }
     } catch (e) {
       debugPrint('❌ iOS: Erreur écoute native: $e');
+      DebugLog.write('ios native: error $e -> fallback speech_to_text');
       // Fallback sur speech_to_text Flutter
       await _startFlutterSpeechListening(keyword, recordingDurationSec);
     }
@@ -392,6 +398,7 @@ class VoiceTriggerService {
   Future<void> _startFlutterSpeechListening(
       String keyword, int recordingDurationSec) async {
     debugPrint('🎤 Fallback: Démarrage speech_to_text Flutter...');
+    DebugLog.write('fallback speech_to_text: start');
     _speechService.configure(
       keyword: keyword,
       recordingDurationSec: recordingDurationSec,
