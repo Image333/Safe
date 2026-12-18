@@ -47,6 +47,15 @@ dependencies:
   flutter_contacts: ^2.2.1
   safe_native:
     path: packages/safe_native
+# Fix xcross: permission_handler_apple 9.6.5 a ses headers en sous-dossiers
+# (strategies/, util/) que le build des modules ObjC par swiftc ne résout pas
+# (imports entre guillemets). Copie locale avec forward declaration de
+# PermissionManager dans PermissionHandlerPlugin.h. À retirer quand xcross
+# gère les headers en sous-dossiers ou quand le plugin change de layout.
+dependency_overrides:
+  permission_handler_apple:
+    path: packages/permission_handler_apple
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
