@@ -4,6 +4,8 @@ metadata:
   name: gpe-backend
   namespace: gpe
 spec:
+  # Must stay at 1: the bot reads its messages by long polling (getUpdates),
+  # which Telegram allows for a single consumer only.
   replicas: 1
   selector:
     matchLabels:
@@ -30,10 +32,27 @@ spec:
         env:
         - name: TELEGRAM_BOT_USERNAME
           value: "safemobileapp_bot"
+        # polling: no public HTTPS needed. Set to "webhook" to use setWebhook instead.
+        - name: TELEGRAM_UPDATES_MODE
+          value: "polling"
         # Allow-list for blob_url downloads: anything outside these prefixes is
         # refused (SSRF guard). Empty disables audio delivery to contacts.
         - name: TELEGRAM_AUDIO_ALLOWED_URLS
           value: "http://minio-service:9000/audio-bucket/"
+        # Deleting an audio record also removes the clip from the bucket, which needs the
+        # bucket credentials.
+        - name: MINIO_ENDPOINT
+          value: "minio-service:9000"
+        - name: MINIO_ACCESS_KEY
+          valueFrom:
+            secretKeyRef:
+              name: minio-secret
+              key: root-user
+        - name: MINIO_SECRET_KEY
+          valueFrom:
+            secretKeyRef:
+              name: minio-secret
+              key: root-password
         readinessProbe:
           httpGet:
             path: /health

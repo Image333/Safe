@@ -148,7 +148,9 @@ func TestGetUserByEmail_NotFound(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/users/"+fauxEmail, nil)
 
-	tokenString := generateTestJWT(t, 1, "test@etna.fr")
+	// The token must carry the same email as the path, otherwise the ownership
+	// check answers 403 before the lookup runs.
+	tokenString := generateTestJWT(t, 1, fauxEmail)
 	req.Header.Set("Authorization", "Bearer "+tokenString)
 
 	resp, _ := app.Test(req, -1)
@@ -167,6 +169,34 @@ func TestGetUserByEmail_WithoutJWT(t *testing.T) {
 
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Errorf("Statut attendu: %d, obtenu: %d", http.StatusUnauthorized, resp.StatusCode)
+	}
+}
+
+// TestGetUserByEmail_ForbiddenOtherAccount: a valid token for user 1 must not
+// expose another account, so the email in the path has to match the email in the
+// claims. The SQL expectation is left deliberately unconsumed to prove that the
+// ownership check answers 403 before any lookup runs.
+func TestGetUserByEmail_ForbiddenOtherAccount(t *testing.T) {
+	app, mock := setupTestEnv(t)
+
+	mock.ExpectQuery(`SELECT user_id, name, firstname, email, registration_date, role_id, config_id FROM users WHERE email = \?`).
+		WithArgs("marie@etna.fr").
+		WillReturnRows(sqlmock.NewRows([]string{}))
+
+	req := httptest.NewRequest(http.MethodGet, "/users/marie@etna.fr", nil)
+	req.Header.Set("Authorization", "Bearer "+generateTestJWT(t, 1, "jean@etna.fr"))
+
+	resp, err := app.Test(req, -1)
+	if err != nil {
+		t.Fatalf("Erreur requête: %s", err)
+	}
+
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("Statut attendu: %d, obtenu: %d", http.StatusForbidden, resp.StatusCode)
+	}
+
+	if err := mock.ExpectationsWereMet(); err == nil {
+		t.Errorf("La lookup ne doit pas être exécutée pour un compte tiers")
 	}
 }
 
@@ -195,6 +225,33 @@ func TestDeleteUser_Succes(t *testing.T) {
 		t.Errorf("Statut attendu: %d, obtenu: %d", http.StatusOK, resp.StatusCode)
 	}
 
+}
+
+// TestDeleteUser_ForbiddenOtherAccount: deleting by email must be refused for any
+// account other than the one carried by the token; the unconsumed expectation
+// proves no DELETE was issued against a foreign account.
+func TestDeleteUser_ForbiddenOtherAccount(t *testing.T) {
+	app, mock := setupTestEnv(t)
+
+	mock.ExpectExec(`DELETE FROM users WHERE email = \?`).
+		WithArgs("marie@etna.fr").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	req := httptest.NewRequest(http.MethodDelete, "/users/marie@etna.fr", nil)
+	req.Header.Set("Authorization", "Bearer "+generateTestJWT(t, 1, "jean@etna.fr"))
+
+	resp, err := app.Test(req, -1)
+	if err != nil {
+		t.Fatalf("Erreur requête: %s", err)
+	}
+
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("Statut attendu: %d, obtenu: %d", http.StatusForbidden, resp.StatusCode)
+	}
+
+	if err := mock.ExpectationsWereMet(); err == nil {
+		t.Errorf("Le DELETE ne doit pas être exécuté pour un compte tiers")
+	}
 }
 
 // //

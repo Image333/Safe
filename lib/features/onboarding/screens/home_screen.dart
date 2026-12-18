@@ -542,7 +542,6 @@ class _HomeScreenState extends State<HomeScreen>
         child: Column(children: [
           _buildTopBar(),
           _buildStatusBanner(),
-          _buildTestButton(),
           const Spacer(),
           _buildPulseButton(),
           const SizedBox(height: 16),
@@ -689,30 +688,6 @@ class _HomeScreenState extends State<HomeScreen>
           activeColor: AppColors.green,
         ),
       ]),
-    );
-  }
-
-  // ── Bouton de test (temporaire) ──────────────────────────────────────────
-  Widget _buildTestButton() {
-    if (!_isProtected) return const SizedBox.shrink();
-    
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
-      child: ElevatedButton.icon(
-        onPressed: () {
-          if (kDebugMode) {
-            debugPrint('🧪 TEST: Simulation triple pression');
-          }
-          _triggerAlert();
-        },
-        icon: const Icon(Icons.bug_report, size: 18),
-        label: const Text('TEST: Simuler triple pression'),
-        style: ElevatedButton.styleFrom(
-          backgroundColor: AppColors.orange,
-          foregroundColor: AppColors.white,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        ),
-      ),
     );
   }
 

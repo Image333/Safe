@@ -57,82 +57,91 @@ func telegramWebhook(db *sql.DB, tg *telegram.Service) fiber.Handler {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "payload invalide"})
 		}
 
-		if update.Message == nil {
-			return c.SendStatus(fiber.StatusOK)
-		}
-
-		chatID := update.Message.Chat.ID
-
-		// Only private chats: linking a group would broadcast every alert to all
-		// its members, which the contact never consented to.
-		if update.Message.Chat.Type != "private" {
-			log.Printf("telegram: non-private chat ignored (chat_id=%d type=%q)", chatID, update.Message.Chat.Type)
-			return c.SendStatus(fiber.StatusOK)
-		}
-
-		text := strings.TrimSpace(update.Message.Text)
-
-		// /start <token>
-		if strings.HasPrefix(text, "/start") {
-			parts := strings.Fields(text)
-			token := ""
-			if len(parts) >= 2 {
-				token = parts[1]
-			}
-			if token != "" {
-				ok, err := linkContactByInviteToken(db, token, chatID)
-				if err != nil {
-					log.Printf("telegram link token: %v", err)
-					return c.SendStatus(fiber.StatusOK)
-				}
-				if ok {
-					log.Printf("telegram: contact linked via invite_token (chat_id=%d)", chatID)
-					if tg != nil {
-						_ = tg.SendMessage(chatID, "✅ Compte lié à SAFE. Vous recevrez les alertes d'urgence ici.")
-					}
-					return c.SendStatus(fiber.StatusOK)
-				}
-				log.Printf("telegram: invite token rejected (chat_id=%d)", chatID)
-			}
-			// No/invalid token → ask to share phone
-			if tg != nil {
-				_ = tg.SendContactRequestKeyboard(
-					chatID,
-					"Bienvenue sur SAFE. Pour lier votre compte, partagez votre numéro de téléphone (celui enregistré comme contact de confiance).",
-				)
-			}
-			return c.SendStatus(fiber.StatusOK)
-		}
-
-		// Contact shared via request_contact — require proof of possession.
-		if update.Message.Contact != nil {
-			if update.Message.From == nil ||
-				update.Message.Contact.UserID == 0 ||
-				update.Message.Contact.UserID != update.Message.From.ID {
-				log.Printf("telegram: rejected phone share without possession proof (chat_id=%d)", chatID)
-				if tg != nil {
-					_ = tg.RemoveKeyboard(chatID, "❌ Partagez votre propre numéro via le bouton Telegram (pas un contact de l'annuaire).")
-				}
-				return c.SendStatus(fiber.StatusOK)
-			}
-
-			phone := update.Message.Contact.PhoneNumber
-			ok, err := linkContactByPhone(db, phone, chatID)
-			if err != nil {
-				log.Printf("telegram link phone: %v", err)
-				return c.SendStatus(fiber.StatusOK)
-			}
-			if tg != nil {
-				if ok {
-					_ = tg.RemoveKeyboard(chatID, "✅ Numéro reconnu. Vous êtes lié à SAFE et recevrez les alertes ici.")
-				} else {
-					_ = tg.RemoveKeyboard(chatID, "❌ Aucun contact SAFE ne correspond à ce numéro. Demandez un nouveau lien d'invitation.")
-				}
-			}
-			return c.SendStatus(fiber.StatusOK)
-		}
-
+		handleTelegramUpdate(db, tg, update)
 		return c.SendStatus(fiber.StatusOK)
+	}
+}
+
+// handleTelegramUpdate applies one update (account linking). It is shared by the
+// webhook and the long-polling loop; failures are logged, never returned, so a
+// bad update cannot block the following ones.
+func handleTelegramUpdate(db *sql.DB, tg *telegram.Service, update TelegramUpdate) {
+	if update.Message == nil {
+		return
+	}
+
+	chatID := update.Message.Chat.ID
+
+	// Only private chats: linking a group would broadcast every alert to all
+	// its members, which the contact never consented to.
+	if update.Message.Chat.Type != "private" {
+		log.Printf("telegram: non-private chat ignored (chat_id=%d type=%q)", chatID, update.Message.Chat.Type)
+		return
+	}
+
+	text := strings.TrimSpace(update.Message.Text)
+
+	// /start <token>
+	if strings.HasPrefix(text, "/start") {
+		parts := strings.Fields(text)
+		token := ""
+		if len(parts) >= 2 {
+			token = parts[1]
+		}
+		if token != "" {
+			ok, err := linkContactByInviteToken(db, token, chatID)
+			if err != nil {
+				log.Printf("telegram link token: %v", err)
+				if tg != nil {
+					_ = tg.SendMessage(chatID, "❌ Impossible de lier votre compte pour le moment. Réessayez avec le lien d'invitation.")
+				}
+				return
+			}
+			if ok {
+				log.Printf("telegram: contact linked via invite_token (chat_id=%d)", chatID)
+				if tg != nil {
+					_ = tg.SendMessage(chatID, "✅ Compte lié à SAFE. Vous recevrez les alertes d'urgence ici.")
+				}
+				return
+			}
+			log.Printf("telegram: invite token rejected (chat_id=%d)", chatID)
+		}
+		// No/invalid token → ask to share phone
+		if tg != nil {
+			_ = tg.SendContactRequestKeyboard(
+				chatID,
+				"Bienvenue sur SAFE. Pour lier votre compte, partagez votre numéro de téléphone (celui enregistré comme contact de confiance).",
+			)
+		}
+		return
+	}
+
+	// Contact shared via request_contact — require proof of possession.
+	if update.Message.Contact != nil {
+		if update.Message.From == nil ||
+			update.Message.Contact.UserID == 0 ||
+			update.Message.Contact.UserID != update.Message.From.ID {
+			log.Printf("telegram: rejected phone share without possession proof (chat_id=%d)", chatID)
+			if tg != nil {
+				_ = tg.RemoveKeyboard(chatID, "❌ Partagez votre propre numéro via le bouton Telegram (pas un contact de l'annuaire).")
+			}
+			return
+		}
+
+		phone := update.Message.Contact.PhoneNumber
+		ok, err := linkContactByPhone(db, phone, chatID)
+		if err != nil {
+			log.Printf("telegram link phone: %v", err)
+			return
+		}
+		if tg != nil {
+			if ok {
+				_ = tg.RemoveKeyboard(chatID, "✅ Numéro reconnu. Vous êtes lié à SAFE et recevrez les alertes ici.")
+			} else {
+				_ = tg.RemoveKeyboard(chatID, "❌ Aucun contact SAFE ne correspond à ce numéro. Demandez un nouveau lien d'invitation.")
+			}
+		}
+		return
 	}
 }
 

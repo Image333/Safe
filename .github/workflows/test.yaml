@@ -20,7 +20,7 @@ jobs:
 
       - name: Run Go tests
         working-directory: ./backend/api
-        run: go test -v ./routes/...
+        run: go test -v ./...
   build:
     runs-on: ubuntu-latest
     needs: test 

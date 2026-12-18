@@ -35,7 +35,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   String _selectedTrigger = 'volume';
   bool _voiceTriggerArmed = false;
   int _voiceRecordingDurationSec = VoiceTriggerService.defaultRecordingDurationSec;
-  bool _isRefreshingVoice = false;
   int _contactsCount = 0;
   final _authService = AuthService();
   bool _isAuthenticated = false;
@@ -857,165 +856,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 fontWeight: FontWeight.w600,
               ),
             ),
-            if (_voiceTriggerArmed) ...[
-              const SizedBox(height: 12),
-              _buildListeningIndicator(),
-            ],
             const SizedBox(height: 16),
             _buildScheduleSettings(),
           ],
         ),
       ),
     );
-  }
-
-  Widget _buildListeningIndicator() {
-    final speechService = _voiceTriggerService.speechService;
-    final flutterListening = speechService.isListening;
-    final flutterInitialized = speechService.isInitialized;
-    
-    // Vérifier le statut natif iOS : on distingue l'écoute "armée" (isListening)
-    // de l'écoute réellement active sur le micro (isActivelyListening).
-    return FutureBuilder<List<bool>>(
-      future: Platform.isIOS
-          ? Future.wait([
-              _voiceTriggerService.isNativeListening(),
-              _voiceTriggerService.isNativeActivelyListening(),
-            ])
-          : Future.value(const [false, false]),
-      builder: (context, nativeSnapshot) {
-        final nativeArmed = nativeSnapshot.data?[0] ?? false;
-        final nativeActive = nativeSnapshot.data?[1] ?? false;
-        // "Écoute en cours" = micro réellement capté (natif actif ou Flutter en écoute).
-        final isListening = flutterListening || nativeActive;
-        // "Armé mais suspendu" = moteur armé mais hors plage horaire.
-        final isSuspended = !isListening && (nativeArmed || flutterInitialized);
-        final isInitialized = flutterInitialized || nativeArmed;
-        
-        debugPrint('🔍 Indicator: flutterInit=$flutterInitialized, flutterListen=$flutterListening, nativeArmed=$nativeArmed, nativeActive=$nativeActive');
-    
-    return Container(
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: isListening ? AppColors.greenLight : AppColors.orangeL,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Row(
-        children: [
-          // Indicateur animé
-          Container(
-            width: 12,
-            height: 12,
-            decoration: BoxDecoration(
-              color: isListening ? AppColors.green : AppColors.orange,
-              shape: BoxShape.circle,
-            ),
-            child: isListening
-                ? const _PulsingDot()
-                : null,
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  isListening 
-                      ? '🎤 Écoute en cours${nativeActive ? " (natif iOS)" : " (Flutter)"}...'
-                      : isSuspended
-                          ? '⏸️ Armé mais suspendu (hors plage horaire)'
-                          : isInitialized 
-                              ? '⏸️ En pause'
-                              : '⚠️ Service non initialisé',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: isListening ? AppColors.green : AppColors.orange,
-                  ),
-                ),
-                Text(
-                  'Flutter: init=$flutterInitialized listen=$flutterListening • Natif: armé=$nativeArmed actif=$nativeActive',
-                  style: const TextStyle(fontSize: 10, color: AppColors.grayMid),
-                ),
-              ],
-            ),
-          ),
-          // Bouton de test
-          _isRefreshingVoice
-              ? const SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : IconButton(
-                  onPressed: _testSpeechRecognition,
-                  icon: const Icon(Icons.refresh, size: 20),
-                  color: AppColors.navy,
-                  tooltip: 'Relancer l\'écoute',
-                ),
-        ],
-      ),
-    );
-      },
-    );
-  }
-
-  Future<void> _testSpeechRecognition() async {
-    if (_isRefreshingVoice) return;
-    
-    setState(() => _isRefreshingVoice = true);
-    
-    try {
-      // Désarmer puis réarmer pour forcer le redémarrage
-      if (_voiceTriggerArmed) {
-        debugPrint('🔄 Refresh: Désarmement...');
-        await _voiceTriggerService.disarm();
-        await Future.delayed(const Duration(milliseconds: 300));
-        
-        debugPrint('🔄 Refresh: Réarmement...');
-        await _voiceTriggerService.arm();
-        
-        debugPrint('🔄 Refresh: Terminé!');
-        
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('🎤 Écoute relancée - Dites votre mot-clé pour tester'),
-              backgroundColor: AppColors.green,
-              duration: Duration(seconds: 3),
-            ),
-          );
-        }
-      } else {
-        // Si pas armé, on arme directement
-        debugPrint('🔄 Refresh: Armement initial...');
-        await _voiceTriggerService.arm();
-        setState(() => _voiceTriggerArmed = true);
-        
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('🎤 Écoute activée - Dites votre mot-clé'),
-              backgroundColor: AppColors.green,
-            ),
-          );
-        }
-      }
-    } catch (e) {
-      debugPrint('❌ Refresh error: $e');
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Erreur: $e'),
-            backgroundColor: AppColors.red,
-          ),
-        );
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _isRefreshingVoice = false);
-      }
-    }
   }
 
   Widget _buildScheduleSettings() {
@@ -1277,57 +1123,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ],
       ),
-    );
-  }
-}
-
-/// Widget animé pour indiquer que l'écoute est active
-class _PulsingDot extends StatefulWidget {
-  const _PulsingDot();
-
-  @override
-  State<_PulsingDot> createState() => _PulsingDotState();
-}
-
-class _PulsingDotState extends State<_PulsingDot>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
-  late Animation<double> _animation;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      duration: const Duration(milliseconds: 1000),
-      vsync: this,
-    )..repeat(reverse: true);
-    
-    _animation = Tween<double>(begin: 0.4, end: 1.0).animate(_controller);
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _animation,
-      builder: (context, child) {
-        return Opacity(
-          opacity: _animation.value,
-          child: Container(
-            width: 12,
-            height: 12,
-            decoration: const BoxDecoration(
-              color: AppColors.green,
-              shape: BoxShape.circle,
-            ),
-          ),
-        );
-      },
     );
   }
 }

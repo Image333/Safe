@@ -159,7 +159,8 @@ class _AuthBottomSheetState extends State<AuthBottomSheet>
           color: AppColors.white,
           borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
         ),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
+        child: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
           // Poignée
           Container(
             width: 40, height: 4,
@@ -372,6 +373,7 @@ class _AuthBottomSheetState extends State<AuthBottomSheet>
             ]),
           ),
         ]),
+        ),
       ),
     );
   }

@@ -8,6 +8,8 @@ Key points :
  - [Get Users](#get-user-by-email)
  - [User Login](#authentication---user-login)
 
+> **Ownership:** `GET /users/:email` and `DELETE /users/:email` only apply to the account carried by the JWT claims. Another email answers `403 Forbidden`.
+
 
 # Create User
 

@@ -11,6 +11,11 @@ spec:
     size: 5Gi
   port: 3306
   replicas: 3
+  # Replica-applied transactions must land in the replica's own binlog, otherwise a
+  # replica can never catch up and the operator blocks forever in the switchover.
+  myCnf: |
+    [mariadb]
+    log_slave_updates=ON
   replication:
     enabled: true
     primary:

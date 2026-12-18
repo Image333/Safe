@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -153,6 +154,80 @@ func (s *Service) InviteLink(inviteToken string) string {
 		username = env
 	}
 	return fmt.Sprintf("https://t.me/%s?start=%s", username, inviteToken)
+}
+
+// ErrPollingConflict is returned by GetUpdates when another consumer (a webhook
+// or a second instance) is already reading the bot's updates.
+var ErrPollingConflict = errors.New("telegram getUpdates: conflit (webhook actif ou autre instance)")
+
+// DeleteWebhook removes any configured webhook so getUpdates can be used.
+// Pending updates are kept so messages sent meanwhile are still processed.
+func (s *Service) DeleteWebhook(ctx context.Context) error {
+	if s == nil || s.token == "" {
+		return fmt.Errorf("telegram non configuré")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.apiURL("deleteWebhook"), nil)
+	if err != nil {
+		return err
+	}
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return scrubError("telegram deleteWebhook", err)
+	}
+	defer resp.Body.Close()
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("telegram deleteWebhook %d: %s", resp.StatusCode, string(respBody))
+	}
+	return nil
+}
+
+// GetUpdates long-polls the Bot API for updates with update_id >= offset,
+// waiting up to timeoutSec seconds. Each update is returned as raw JSON.
+func (s *Service) GetUpdates(ctx context.Context, offset int, timeoutSec int) ([]json.RawMessage, error) {
+	if s == nil || s.token == "" {
+		return nil, fmt.Errorf("telegram non configuré")
+	}
+	payload := map[string]any{
+		"offset":          offset,
+		"timeout":         timeoutSec,
+		"allowed_updates": []string{"message"},
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.apiURL("getUpdates"), bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return nil, scrubError("telegram getUpdates", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusConflict {
+		return nil, ErrPollingConflict
+	}
+	if resp.StatusCode >= 300 {
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		return nil, fmt.Errorf("telegram getUpdates %d: %s", resp.StatusCode, string(respBody))
+	}
+
+	var out struct {
+		OK     bool              `json:"ok"`
+		Result []json.RawMessage `json:"result"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 10<<20)).Decode(&out); err != nil {
+		return nil, fmt.Errorf("telegram getUpdates: réponse invalide: %w", err)
+	}
+	if !out.OK {
+		return nil, fmt.Errorf("telegram getUpdates: ok=false")
+	}
+	return out.Result, nil
 }
 
 // SendMessage sends a text message to a Telegram chat.

@@ -86,6 +86,7 @@ Authorization: Bearer <your-jwt-token>
 | `GET /audio/{id}`             | `/api/v1/audio/{id}`            |
 | `GET /alerts/{id}/audio`      | `/api/v1/alerts/{id}/audio`     |
 | `GET /me/audio`               | `/api/v1/me/audio`              |
+| `DELETE /audio/{id}`          | `/api/v1/audio/{id}`            |
 | `POST /configurations`        | `/api/v1/configurations`        |
 | `GET /configurations`         | `/api/v1/configurations`        |
 | `GET /configurations/{id}`    | `/api/v1/configurations/{id}`   |

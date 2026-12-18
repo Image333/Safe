@@ -7,6 +7,7 @@ Key points :
  - [Get Audio by ID](#get-audio-by-id)
  - [Get Audio by Alert](#get-audio-by-alert)
  - [Get All Audio for Current User](#get-all-audio-for-current-user)
+ - [Delete Audio Record](#delete-audio-record)
 
 > **Note:** All audio endpoints are **protected** and require a valid JWT token in the `Authorization` header.
 >
@@ -722,4 +723,143 @@ Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI...
     "alert_status": "PENDING"
   }
 ]
+```
+
+---
+
+# Delete Audio Record
+
+## Endpoint
+
+```http
+DELETE /audio/:id
+```
+
+Deletes an audio record **and the object its `blob_url` points at** in the MinIO/S3 bucket. The record may only be deleted by the owner of the alert it belongs to.
+
+The object is removed before the row: if the storage call fails, nothing was deleted and the request can be retried — no row is removed while its clip stays in the bucket.
+
+---
+
+## Authentication
+
+This endpoint requires a valid JWT token in the `Authorization` header.
+
+See: **[JWT Authentication](../users.md#authentication---user-login)**
+
+```http
+Authorization: Bearer <token>
+```
+
+---
+
+## URL Parameters
+
+| Parameter | Type    | Required | Description                |
+| --------- | ------- | -------- | -------------------------- |
+| id        | integer | Yes      | ID of the audio record     |
+
+---
+
+## Successful Response
+
+### HTTP Status Code
+
+```http
+200 OK
+```
+
+### Response Body
+
+```json
+{
+  "message": "Audio supprimé"
+}
+```
+
+---
+
+## Error Responses
+
+### Invalid Audio ID
+
+#### HTTP Status Code
+
+```http
+400 Bad Request
+```
+
+#### Response
+
+```json
+{
+  "error": "ID audio invalide"
+}
+```
+
+### Audio Not Found
+
+#### HTTP Status Code
+
+```http
+404 Not Found
+```
+
+#### Response
+
+```json
+{
+  "error": "Audio non trouvé"
+}
+```
+
+### Alert Belongs To Another User
+
+#### HTTP Status Code
+
+```http
+403 Forbidden
+```
+
+#### Response
+
+```json
+{
+  "error": "Cette alerte ne vous appartient pas"
+}
+```
+
+### Storage Failure
+
+The bucket is unreachable or the object does not exist there. Nothing was deleted, so the request can be retried.
+
+#### HTTP Status Code
+
+```http
+500 Internal Server Error
+```
+
+#### Response
+
+```json
+{
+  "error": "Impossible de supprimer le fichier audio"
+}
+```
+
+---
+
+## Example Request
+
+```http
+DELETE /api/v1/audio/1
+Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI...
+```
+
+## Example Response
+
+```json
+{
+  "message": "Audio supprimé"
+}
 ```

@@ -37,6 +37,26 @@ func RegisterConfigurationRoutes(router fiber.Router, db *sql.DB, keyMiddleware 
 	router.Delete("/configurations/:id", keyMiddleware, ProtectedRoute(), deleteConfiguration(db))
 }
 
+// checkConfigurationOwnership resolves the owner of a configuration through
+// users.config_id — the only link between a user and a configuration. It returns
+// 0 when the caller owns the row.
+func checkConfigurationOwnership(db *sql.DB, configID, userID int) (int, string) {
+	var ownerID int
+	err := db.QueryRow(`SELECT user_id FROM users WHERE config_id = ?`, configID).Scan(&ownerID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return fiber.StatusNotFound, "Configuration non trouvée"
+		}
+		log.Printf("Erreur checkConfigurationOwnership: %v", err)
+		return fiber.StatusInternalServerError, "Erreur serveur"
+	}
+
+	if ownerID != userID {
+		return fiber.StatusForbidden, "Cette configuration ne vous appartient pas"
+	}
+	return 0, ""
+}
+
 // POST /api/v1/configurations — Creates a configuration
 func createConfiguration(db *sql.DB) fiber.Handler {
 	return func(c *fiber.Ctx) error {
@@ -63,6 +83,13 @@ func createConfiguration(db *sql.DB) fiber.Handler {
 
 		newID, _ := result.LastInsertId()
 
+		// The new configuration becomes the caller's own; without this link its
+		// creator could never read or update it back.
+		if _, err := db.Exec(`UPDATE users SET config_id = ? WHERE user_id = ?`, newID, getCurrentUserID(c)); err != nil {
+			log.Printf("Erreur SQL association configuration: %v", err)
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Impossible d'associer la configuration"})
+		}
+
 		return c.Status(fiber.StatusCreated).JSON(fiber.Map{
 			"message":   "Configuration créée avec succès",
 			"config_id": newID,
@@ -73,8 +100,11 @@ func createConfiguration(db *sql.DB) fiber.Handler {
 // GET /api/v1/configurations — Lists every configuration
 func listConfigurations(db *sql.DB) fiber.Handler {
 	return func(c *fiber.Ctx) error {
-		query := `SELECT config_id, alert_word, app_disguise FROM configurations ORDER BY config_id`
-		rows, err := db.Query(query)
+		query := `SELECT config_id, alert_word, app_disguise
+		          FROM configurations
+		          WHERE config_id = (SELECT config_id FROM users WHERE user_id = ?)
+		          ORDER BY config_id`
+		rows, err := db.Query(query, getCurrentUserID(c))
 		if err != nil {
 			log.Printf("Erreur SQL listConfigurations: %v", err)
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Erreur serveur"})
@@ -108,6 +138,11 @@ func getConfiguration(db *sql.DB) fiber.Handler {
 		id, err := strconv.Atoi(c.Params("id"))
 		if err != nil {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "ID configuration invalide"})
+		}
+
+		userID := getCurrentUserID(c)
+		if code, msg := checkConfigurationOwnership(db, id, userID); code != 0 {
+			return c.Status(code).JSON(fiber.Map{"error": msg})
 		}
 
 		var cfg ConfigurationResponse
@@ -145,6 +180,11 @@ func updateConfiguration(db *sql.DB) fiber.Handler {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "app_disguise requis"})
 		}
 
+		userID := getCurrentUserID(c)
+		if code, msg := checkConfigurationOwnership(db, id, userID); code != 0 {
+			return c.Status(code).JSON(fiber.Map{"error": msg})
+		}
+
 		result, err := db.Exec(
 			`UPDATE configurations SET alert_word = ?, app_disguise = ? WHERE config_id = ?`,
 			req.AlertWord, req.AppDisguise, id,
@@ -169,6 +209,11 @@ func deleteConfiguration(db *sql.DB) fiber.Handler {
 		id, err := strconv.Atoi(c.Params("id"))
 		if err != nil {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "ID configuration invalide"})
+		}
+
+		userID := getCurrentUserID(c)
+		if code, msg := checkConfigurationOwnership(db, id, userID); code != 0 {
+			return c.Status(code).JSON(fiber.Map{"error": msg})
 		}
 
 		result, err := db.Exec(`DELETE FROM configurations WHERE config_id = ?`, id)
